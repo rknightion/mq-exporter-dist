@@ -44,7 +44,7 @@ jobs:
       - name: Prepare signing tools without key access
         run: just build-rpm-signer
       - name: Retrieve dedicated signing subkey
-        uses: rknightion/.github/.github/actions/bao-secret@da4970f9cf9243b9822be360117e4e6a543ec77f # v1.38.0
+        uses: rknightion/.github/.github/actions/bao-secret@a99a10b2c76afbf63d27c6b8484f2b91ab0025b1 # v1.39.0
         with:
           role: rknightion-mq-exporter-dist-rpm-signing
           path: rknightion/mq-exporter-dist-rpm-signing
