@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   scorecard:
-    uses: rknightion/.github/.github/workflows/scorecard.yml@7ce34ce87be8025f55507231f7835e4f4ca2e5ee # v1.42.1
+    uses: rknightion/.github/.github/workflows/scorecard.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2
     permissions:
       contents: read
       security-events: write
