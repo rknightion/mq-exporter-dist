@@ -1,0 +1,21 @@
+[project]
+name = "mq-exporter-dist"
+version = "0.1.0"
+requires-python = ">=3.15"
+
+[dependency-groups]
+dev = ["ruff==0.17.6", "ty==1.0.0"]
+docs = ["mkdocs==1.6.1"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+extend = ".github/python/ruff.toml"
+
+[tool.ty.analysis]
+respect-type-ignore-comments = false
+
+[tool.ty.environment]
+# Match the sibling imports of scripts run directly from build/.
+extra-paths = ["build"]

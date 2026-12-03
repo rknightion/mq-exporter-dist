@@ -1,9 +1,10 @@
 import hashlib
-from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 
 class ReleaseIndex(unittest.TestCase):
@@ -30,11 +31,15 @@ class ReleaseIndex(unittest.TestCase):
                         last = product == "mq-otel-dist" and platform.endswith("zip")
                         if case == "missing" and last:
                             continue
-                        version = "v0.1.0-rc.2" if case == "mixed-version" and last else "v0.1.0-rc.1"
+                        version = (
+                            "v0.1.0-rc.2" if case == "mixed-version" and last else "v0.1.0-rc.1"
+                        )
                         name = product + "-" + version + "-" + platform
                         sha_override = "0" * 64 if case == "hash-mismatch" and last else None
                         self._write_archive(dist, name, sha_override=sha_override)
-                result = subprocess.run(["python3", str(script)], capture_output=True)
+                result = subprocess.run(
+                    [sys.executable, str(script)], capture_output=True, check=False
+                )
                 self.assertEqual(result.returncode == 0, case == "valid", result.stderr.decode())
                 if case == "valid":
                     self.assertEqual(len((dist / "SHA256SUMS").read_text().splitlines()), 4)
@@ -45,7 +50,7 @@ class ReleaseIndex(unittest.TestCase):
             for product in ("mq-exporter-dist", "mq-otel-dist"):
                 for platform in ("linux-amd64.tar.gz", "windows-amd64.zip"):
                     self._write_archive(dist, product + "-v6.0.0-1-rc.2-" + platform)
-            result = subprocess.run(["python3", str(script)], capture_output=True)
+            result = subprocess.run([sys.executable, str(script)], capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(len((dist / "SHA256SUMS").read_text().splitlines()), 4)
 
@@ -53,7 +58,7 @@ class ReleaseIndex(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script, dist = self._prepare(Path(tmp))
             self._write_archive(dist, "mq-exporter-dist-custom-v0.1.0-custom-1-linux-amd64.tar.gz")
-            result = subprocess.run(["python3", str(script)], capture_output=True)
+            result = subprocess.run([sys.executable, str(script)], capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertEqual(len((dist / "SHA256SUMS").read_text().splitlines()), 1)
 
@@ -62,7 +67,7 @@ class ReleaseIndex(unittest.TestCase):
             script, dist = self._prepare(Path(tmp))
             self._write_archive(dist, "mq-exporter-dist-custom-v0.1.0-custom-1-linux-amd64.tar.gz")
             self._write_archive(dist, "mq-exporter-dist-custom-v0.1.0-custom-1-windows-amd64.zip")
-            result = subprocess.run(["python3", str(script)], capture_output=True)
+            result = subprocess.run([sys.executable, str(script)], capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
 
     def test_mixed_tracks_is_an_error(self):
@@ -72,14 +77,14 @@ class ReleaseIndex(unittest.TestCase):
                 for platform in ("linux-amd64.tar.gz", "windows-amd64.zip"):
                     self._write_archive(dist, product + "-v0.1.0-1-" + platform)
             self._write_archive(dist, "mq-exporter-dist-custom-v0.1.0-custom-1-linux-amd64.tar.gz")
-            result = subprocess.run(["python3", str(script)], capture_output=True)
+            result = subprocess.run([sys.executable, str(script)], capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
 
     def test_unrecognised_archive_name_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             script, dist = self._prepare(Path(tmp))
             self._write_archive(dist, "mq-exporter-dist-not-a-version-linux-amd64.tar.gz")
-            result = subprocess.run(["python3", str(script)], capture_output=True)
+            result = subprocess.run([sys.executable, str(script)], capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
 
 

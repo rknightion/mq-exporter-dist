@@ -5,8 +5,9 @@ archives and need no development tools.
 
 ## Prerequisites
 
-Install Git, Go, Python 3.12+, just, shellcheck and PowerShell. Linux builds need
-Docker; Windows builds acquire the pinned GCC/binutils toolchain. IBM SDK/client
+Install Git, Go, uv, just, shellcheck and PowerShell. Run `uv sync --locked` to
+prepare the Python 3.15 tools from the project lockfile. Linux builds need Docker;
+Windows builds acquire the pinned GCC/binutils toolchain. IBM SDK/client
 inputs are downloaded from IBM and verified against pinned SHA-256 hashes.
 You must have rights to use those separately licensed inputs.
 
@@ -155,7 +156,8 @@ or authorize release publication.
 
 ## Documentation site
 
-`just docs-build` generates the static site from approved user-facing pages.
-`just docs-lock` refreshes its hash-locked build dependencies. The Pages workflow
+`just docs-build` generates the static site from approved user-facing pages. It
+uses the `docs` dependency group in `uv.lock` and installs wheels only.
+Run `just docs-lock` after changing a dependency pin. The Pages workflow
 deploys main and does not publish binary releases. Theme assets use m7kni design
 tokens and self-hosted fonts; font licenses are included in the site payload.

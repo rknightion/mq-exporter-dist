@@ -1,6 +1,6 @@
-from pathlib import Path
 import subprocess
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,13 +10,37 @@ class Contracts(unittest.TestCase):
         subprocess.run(["bash", "-n", str(ROOT / "install/install.sh")], check=True)
 
     def test_system_tool_environment_is_local(self):
-        function = next(line for line in (ROOT / "install/install.sh").read_text().splitlines() if line.startswith("system_tool()"))
-        result = subprocess.check_output(["bash", "-c", function + '\nexport LD_LIBRARY_PATH=/opt/mqm/lib64\nsystem_tool bash -c \'printf "%s\\n" "$LD_LIBRARY_PATH"\'\nprintf "%s\\n" "$LD_LIBRARY_PATH"'], text=True)
+        function = next(
+            line
+            for line in (ROOT / "install/install.sh").read_text().splitlines()
+            if line.startswith("system_tool()")
+        )
+        result = subprocess.check_output(
+            [
+                "bash",
+                "-c",
+                function
+                + '\nexport LD_LIBRARY_PATH=/opt/mqm/lib64\nsystem_tool bash -c \'printf "%s\\n" "$LD_LIBRARY_PATH"\'\nprintf "%s\\n" "$LD_LIBRARY_PATH"',
+            ],
+            text=True,
+        )
         self.assertEqual(result.splitlines(), ["/usr/lib64:/lib64", "/opt/mqm/lib64"])
 
     def test_loader_cache_is_overridden_when_environment_empty(self):
-        function = next(line for line in (ROOT / "install/install.sh").read_text().splitlines() if line.startswith("system_tool()"))
-        result = subprocess.check_output(["bash", "-c", function + '\nunset LD_LIBRARY_PATH\nsystem_tool bash -c \'printf "%s" "$LD_LIBRARY_PATH"\''], text=True)
+        function = next(
+            line
+            for line in (ROOT / "install/install.sh").read_text().splitlines()
+            if line.startswith("system_tool()")
+        )
+        result = subprocess.check_output(
+            [
+                "bash",
+                "-c",
+                function
+                + '\nunset LD_LIBRARY_PATH\nsystem_tool bash -c \'printf "%s" "$LD_LIBRARY_PATH"\'',
+            ],
+            text=True,
+        )
         self.assertEqual(result, "/usr/lib64:/lib64")
 
     def test_invalid_instance_explains_that_it_is_a_local_label(self):

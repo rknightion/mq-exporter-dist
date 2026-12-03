@@ -29,6 +29,7 @@ go.work.sum
 
 # Build inputs and outputs are local, never source or SDK redistribution.
 /.work/
+/.venv/
 /dist/
 /docs/superpowers/
 __pycache__/
