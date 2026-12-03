@@ -20,11 +20,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - id: tools
-        run: just ci-tool-versions >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ steps.tools.outputs.docs-python }}
+      - uses: rknightion/.github/.github/actions/setup-uv@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2
       - run: just docs-build
       - run: just public-check
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

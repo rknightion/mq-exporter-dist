@@ -1,5 +1,6 @@
 """Version/track guards in build.py are a release-safety contract: no Docker
-involved, so these run everywhere `python3 -m unittest discover` does."""
+involved, so these run wherever the Python tests do."""
+
 import sys
 import unittest
 from pathlib import Path
@@ -11,7 +12,12 @@ import build
 
 class ResolveTrack(unittest.TestCase):
     def test_native_version_is_accepted_for_either_exporter(self):
-        for platform, exporter in (("linux", "prometheus"), ("linux", "otel"), ("windows", "prometheus"), ("windows", "otel")):
+        for platform, exporter in (
+            ("linux", "prometheus"),
+            ("linux", "otel"),
+            ("windows", "prometheus"),
+            ("windows", "otel"),
+        ):
             version = build.resolve_track("v6.0.0-1", platform, exporter)
             self.assertEqual(version.track, "native")
 

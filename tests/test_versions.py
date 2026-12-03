@@ -1,8 +1,10 @@
 """The shared release grammar vectors pin parsing, tracks and ordering."""
+
+import itertools
 import json
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "build"))
@@ -16,7 +18,10 @@ class VersionTests(unittest.TestCase):
         for case in VECTORS["valid"]:
             with self.subTest(case=case["version"]):
                 v = versions.parse(case["version"])
-                self.assertEqual((v.track, v.upstream, v.revision, v.rc), (case["track"], case["upstream"], case["revision"], case["rc"]))
+                self.assertEqual(
+                    (v.track, v.upstream, v.revision, v.rc),
+                    (case["track"], case["upstream"], case["revision"], case["rc"]),
+                )
 
     def test_invalid(self):
         for text in VECTORS["invalid"]:
@@ -24,8 +29,8 @@ class VersionTests(unittest.TestCase):
                 versions.parse(text)
 
     def test_order(self):
-        for track, ordered in VECTORS["ordered"].items():
-            for low, high in zip(ordered, ordered[1:]):
+        for ordered in VECTORS["ordered"].values():
+            for low, high in itertools.pairwise(ordered):
                 with self.subTest(low=low, high=high):
                     self.assertEqual(versions.compare(low, high), -1)
                     self.assertEqual(versions.compare(high, low), 1)

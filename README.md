@@ -53,9 +53,9 @@ Target servers need an existing licensed 64-bit IBM MQ installation and a
 dedicated service account with the required MQ permissions. The executables
 dynamically load IBM MQ libraries. MQ libraries and glibc are not bundled.
 
-Build machines have different requirements: Git, Go, Python 3.12+, just,
-shellcheck and PowerShell, plus Docker for Linux builds. Windows builds acquire
-a pinned C toolchain. These are **build-machine requirements only**.
+Build machines need Git, Go, uv, just, shellcheck and PowerShell, plus Docker
+for Linux builds. The project locks its Python 3.15 tools with uv. Windows
+builds acquire a pinned C toolchain. These are **build-machine requirements only**.
 Source pins and build commands are in the repository's
 [maintainer guide](https://github.com/rknightion/mq-exporter-dist/blob/main/docs/maintaining.md).
 

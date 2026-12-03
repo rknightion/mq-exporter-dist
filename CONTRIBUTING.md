@@ -11,9 +11,10 @@ facts is edited here; changes to the rest go to that repository.
 ## This repository
 
 <!-- vended:repo-facts:begin -->
-`just setup` checks the prerequisites and installs nothing: the Go and Python versions it expects
-come from the justfile (`just ci-tool-versions` prints them). `just check` runs formatting, lint, the
-Go and Python tests and a strict documentation build; pull request CI runs `just check` and
+Install uv and run `uv sync --locked` before `just setup`, which checks the prerequisites
+without installing anything. `just ci-tool-versions` prints the Go and Python versions.
+`just check` runs formatting, lint, Python type checks, Go and Python tests, and a strict
+documentation build; pull request CI runs `just check` and
 `just public-check`, which inspects public source and release payloads for private material. Use only
 synthetic examples in code, docs, issues and pull requests, and never commit IBM MQ SDK or runtime
 files: they are build inputs only. Native Windows and Linux install cycles and live queue manager

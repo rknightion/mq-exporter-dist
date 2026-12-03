@@ -1,9 +1,10 @@
 """Build only approved public Markdown into an isolated static-site payload."""
-from pathlib import Path
+
 import re
 import shutil
 import tempfile
 import uuid
+from pathlib import Path
 
 from public_check import inspect
 
@@ -11,8 +12,21 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGES = {
     "README.md": "index.md",
     "SECURITY.md": "security.md",
-    **{"docs/" + name + ".md": name + ".md" for name in (
-        "compatibility", "safety", "prometheus", "custom", "otel", "linux", "rpm", "windows", "configuration", "troubleshooting")},
+    **{
+        "docs/" + name + ".md": name + ".md"
+        for name in (
+            "compatibility",
+            "safety",
+            "prometheus",
+            "custom",
+            "otel",
+            "linux",
+            "rpm",
+            "windows",
+            "configuration",
+            "troubleshooting",
+        )
+    },
 }
 
 
@@ -21,11 +35,19 @@ def render(text):
     for source, destination in PAGES.items():
         text = text.replace("](" + source + ")", "](" + destination + ")")
     for directory in ("examples", "build"):
-        text = text.replace("](" + directory + "/", "](https://github.com/rknightion/mq-exporter-dist/blob/main/" + directory + "/")
-    return re.sub(r"^> \[!WARNING\]\n((?:>.*\n)+)",
-                  lambda m: '!!! warning "Community software, no warranty"\n' +
-                  "".join("    " + line.removeprefix("> ") + "\n" for line in m[1].splitlines()),
-                  text, flags=re.MULTILINE)
+        text = text.replace(
+            "](" + directory + "/",
+            "](https://github.com/rknightion/mq-exporter-dist/blob/main/" + directory + "/",
+        )
+    return re.sub(
+        r"^> \[!WARNING\]\n((?:>.*\n)+)",
+        lambda m: (
+            '!!! warning "Community software, no warranty"\n'
+            + "".join("    " + line.removeprefix("> ") + "\n" for line in m[1].splitlines())
+        ),
+        text,
+        flags=re.MULTILINE,
+    )
 
 
 def main():
@@ -45,7 +67,11 @@ def main():
     shutil.copyfile(ROOT / "site/style.css", source / "assets/style.css")
     shutil.copyfile(ROOT / "site/site.js", source / "assets/site.js")
     output = stage / "html"
-    build(load_config(config_file=str(ROOT / "mkdocs.yml"), docs_dir=str(source), site_dir=str(output)))
+    build(
+        load_config(
+            config_file=str(ROOT / "mkdocs.yml"), docs_dir=str(source), site_dir=str(output)
+        )
+    )
     for path in output.rglob("*"):
         if path.is_symlink():
             raise RuntimeError("site payload must not contain symlinks")

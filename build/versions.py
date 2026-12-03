@@ -4,12 +4,25 @@ native: vX.Y.Z (legacy), vX.Y.Z-N, vX.Y.Z-N-rc.M, legacy vX.Y.Z-rc.M
 custom: vX.Y.Z-custom-N, vX.Y.Z-custom-N-rc.M
 SemVer tools sort vX.Y.Z-N below vX.Y.Z; always compare with sort_key().
 """
-from dataclasses import dataclass
+
 import re
+from dataclasses import dataclass
 
 NUMBER = r"(?:0|[1-9][0-9]*)"
 POSITIVE = r"[1-9][0-9]*"
-PATTERN = re.compile(r"v(" + NUMBER + r"\." + NUMBER + r"\." + NUMBER + r")(?:-(custom-)?(" + POSITIVE + r"))?(?:-rc\.(" + POSITIVE + r"))?")
+PATTERN = re.compile(
+    r"v("
+    + NUMBER
+    + r"\."
+    + NUMBER
+    + r"\."
+    + NUMBER
+    + r")(?:-(custom-)?("
+    + POSITIVE
+    + r"))?(?:-rc\.("
+    + POSITIVE
+    + r"))?"
+)
 
 
 @dataclass(frozen=True)
@@ -30,7 +43,12 @@ class Version:
 
     def sort_key(self):
         # A final sorts after every candidate of the same revision.
-        return (tuple(int(p) for p in self.upstream.split(".")), self.revision, self.rc is None, self.rc or 0)
+        return (
+            tuple(int(p) for p in self.upstream.split(".")),
+            self.revision,
+            self.rc is None,
+            self.rc or 0,
+        )
 
 
 def parse(text):

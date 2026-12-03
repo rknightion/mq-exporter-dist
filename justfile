@@ -2,16 +2,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # renovate: datasource=golang-version depName=go
 go_version := "1.27.4"
-# renovate: datasource=python-version depName=python
-python_version := "3.15"
-# Binary wheels for PyYAML and macOS watchdog require this docs interpreter.
-docs_python_version := "3.13"
-
-# renovate: datasource=pypi depName=pip
-pip_version := "26.3"
-
-# renovate: datasource=pypi depName=mkdocs
-mkdocs_version := "1.6.1"
+python_version := trim(read(".python-version"))
 
 # renovate: datasource=rpm depName=rpm-build
 rpm_build_version := "4.14.3-34.el8_10"
@@ -28,7 +19,8 @@ default:
 # Verify developer prerequisites without installing software.
 setup:
     go version
-    python3 --version
+    uv --version
+    uv python find {{ python_version }}
     pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
     shellcheck --version
 
@@ -41,10 +33,10 @@ cloud-bootstrap:
     go_root="$(GOTOOLCHAIN=go{{ go_version }} go env GOROOT)"
     ln -sfn "$go_root/bin/go" "$bin/go"
     ln -sfn "$go_root/bin/gofmt" "$bin/gofmt"
-    uv python install --no-bin {{ docs_python_version }}
-    python="$(uv python find --managed-python {{ docs_python_version }})"
+    uv python install --no-bin {{ python_version }}
+    python="$(uv python find --managed-python {{ python_version }})"
     ln -sfn "$python" "$bin/python3"
-    ln -sfn "$python" "$bin/python{{ docs_python_version }}"
+    ln -sfn "$python" "$bin/python{{ python_version }}"
     export PATH="$bin:$PATH" GOTOOLCHAIN=local
     just setup </dev/null
     just docs-install </dev/null
@@ -52,37 +44,45 @@ cloud-bootstrap:
     go test -c -o /dev/null ./...
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/... ./internal/...
 
-# Format Go and the task interface.
+# Format Go, Python and the task interface.
 [group('check')]
 fmt:
     gofmt -w cmd internal build/*.go.txt tests/*.go.txt
+    uv run --locked ruff format .
     just --fmt
 
 # Check source formatting.
 [group('check')]
 fmt-check:
     test -z "$(gofmt -l cmd internal build/*.go.txt tests/*.go.txt)"
+    uv run --locked ruff format --check .
     just --fmt --check
 
-# Lint Go and shell sources and parse PowerShell scripts.
+# Lint Go, Python and shell sources and parse PowerShell scripts.
 [group('check')]
 lint:
     GOTOOLCHAIN=local go vet ./...
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 GOTOOLCHAIN=local go vet ./cmd/... ./internal/...
     shellcheck install/*.sh tests/*.sh
-    python3 -m json.tool build/known-releases.json > /dev/null
+    uv run --locked python -m json.tool build/known-releases.json > /dev/null
+    uv run --locked ruff check .
     pwsh -NoProfile -File tests/parse-powershell.ps1
+
+# Type-check Python utilities and tests, including the docs helper.
+[group('check')]
+typecheck:
+    uv run --locked --group docs --no-build ty check
 
 # Run focused distribution regressions.
 [group('check')]
 test:
     GOTOOLCHAIN=local go test ./...
-    python3 -m unittest discover -s tests -p 'test_*.py'
+    uv run --locked python -m unittest discover -s tests -p 'test_*.py'
     pwsh -NoProfile -File tests/installer-preflight.ps1
 
 # Run the pre-commit gate.
 [group('check')]
-check: fmt-check lint test docs-build
+check: fmt-check lint typecheck test docs-build
 
 # Exercise the multi-instance updater with a built Linux Prometheus archive (requires Docker and a prior build-linux).
 [group('check')]
@@ -103,22 +103,22 @@ test-linux-update archive:
 # Build pinned Linux candidate archives (requires Docker).
 [group('build')]
 build-linux version exporter="prometheus":
-    python3 build/build.py linux {{ quote(version) }} --exporter {{ quote(exporter) }}
+    uv run --locked python build/build.py linux {{ quote(version) }} --exporter {{ quote(exporter) }}
 
 # Build pinned Windows candidate archives on Windows.
 [group('build')]
 build-windows version exporter="prometheus":
-    python3 build/build.py windows {{ quote(version) }} --exporter {{ quote(exporter) }}
+    uv run --locked python build/build.py windows {{ quote(version) }} --exporter {{ quote(exporter) }}
 
 # Package verified Linux archive bytes as an unsigned candidate RPM (requires Docker).
 [group('build')]
 build-rpm archive checksums:
-    python3 build/rpm.py {{ quote(archive) }} {{ quote(checksums) }}
+    uv run --locked python build/rpm.py {{ quote(archive) }} {{ quote(checksums) }}
 
 # Check RPM transactions in EL8/EL9 userspaces (requires Docker; not native SELinux).
 [group('check')]
 test-rpm packages:
-    python3 build/rpm_validate.py {{ quote(packages) }}
+    uv run --locked python build/rpm_validate.py {{ quote(packages) }}
 
 # Build the pinned signing tools without secrets (requires Docker).
 [group('build')]
@@ -128,37 +128,37 @@ build-rpm-signer:
 # Verify the exact successful source run before granting signing access.
 [group('release')]
 rpm-sign-preflight run:
-    python3 build/rpm_sign.py preflight {{ quote(run) }}
+    uv run --locked --no-build python build/rpm_sign.py preflight {{ quote(run) }}
 
 # Sign candidate copies with the dedicated subkey (requires Docker and secret environment).
 [group('release')]
 sign-rpm packages output:
-    python3 build/rpm_sign.py sign {{ quote(packages) }} {{ quote(output) }}
+    uv run --locked --no-build python build/rpm_sign.py sign {{ quote(packages) }} {{ quote(output) }}
 
 # Verify signed candidate trust in EL8/EL9 containers (requires Docker).
 [group('check')]
 test-signed-rpm packages:
-    python3 build/rpm_validate.py --signed {{ quote(packages) }}
+    uv run --locked python build/rpm_validate.py --signed {{ quote(packages) }}
 
 # Inspect public source and release payloads before upload.
 [group('check')]
 public-check:
-    python3 build/public_check.py
+    uv run --locked python build/public_check.py
 
 # Assemble the exact archives' release checksum index.
 [group('release')]
 release-index:
-    python3 build/release_index.py
+    uv run --locked python build/release_index.py
 
 # Revise an accepted archive without recompiling its exporter or helpers.
 [group('release')]
 revise-archive version source_version platform exporter:
-    python3 build/revise_archive.py {{ quote(version) }} {{ quote(source_version) }} {{ quote(platform) }} {{ quote(exporter) }}
+    uv run --locked python build/revise_archive.py {{ quote(version) }} {{ quote(source_version) }} {{ quote(platform) }} {{ quote(exporter) }}
 
 # Export the CI tool versions from this task interface.
 [group('gen')]
 ci-tool-versions:
-    @printf 'go=%s\npython=%s\ndocs-python=%s\n' '{{ go_version }}' '{{ python_version }}' '{{ docs_python_version }}'
+    @printf 'go=%s\npython=%s\ndocs-python=%s\n' '{{ go_version }}' '{{ python_version }}' '{{ python_version }}'
 
 # Publish verified release bytes without rebuilding; rc versions remain prereleases and custom releases never become "latest".
 [group('release')]
@@ -168,7 +168,7 @@ publish version sha: publish-check
     version={{ quote(version) }}
     sha={{ quote(sha) }}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-    output=$(python3 -c 'import sys; sys.path.insert(0, "build"); import versions; v = versions.parse(sys.argv[1]); print(v.track, "true" if v.prerelease else "false")' "$version")
+    output=$(uv run --locked python -c 'import sys; sys.path.insert(0, "build"); import versions; v = versions.parse(sys.argv[1]); print(v.track, "true" if v.prerelease else "false")' "$version")
     read -r track prerelease <<<"$output"
     args=(--target "$sha" --title "$version" --notes-file docs/candidate-notes.md)
     if [[ "$track" == custom ]]; then
@@ -180,7 +180,7 @@ publish version sha: publish-check
 # Check SDK integrity records against the pinned build inputs.
 [group('release')]
 publish-check:
-    python3 build/publish_check.py
+    uv run --locked python build/publish_check.py
 
 # Probe Server 2019 Hyper-V containers on a disposable Windows host (requires Docker).
 [group('check')]
@@ -197,22 +197,20 @@ native-linux-install-cycle:
 native-windows-install-cycle:
     powershell.exe -NoLogo -NoProfile -NonInteractive -File tests/windows2019-install.ps1
 
-# Refresh the documentation dependency lock (requires uv on the build machine).
+# Refresh the project lock after editing documentation dependency pins.
 [group('gen')]
 docs-lock:
-    uv pip compile --generate-hashes --no-header --universal --python-version 3.12 --output-file site/requirements.txt - <<< 'mkdocs=={{ mkdocs_version }}'
+    uv lock
 
-# Install hash-locked documentation tools on the build machine only.
+# Install locked documentation tools from wheels only.
 [group('dev')]
 docs-install:
-    python{{ docs_python_version }} -m venv .work/docs-venv-{{ docs_python_version }}
-    .work/docs-venv-{{ docs_python_version }}/bin/python -m pip install --disable-pip-version-check "pip=={{ pip_version }}"
-    .work/docs-venv-{{ docs_python_version }}/bin/python -m pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r site/requirements.txt
+    uv sync --locked --group docs --no-build
 
 # Build and privacy-check the static documentation with strict link validation.
 [group('build')]
-docs-build: docs-install
-    .work/docs-venv-{{ docs_python_version }}/bin/python build/docs.py
+docs-build:
+    uv run --locked --group docs --no-build python build/docs.py
 
 # GitHub issues and the rknightion Project; maintainers only (needs the tracker tools and credentials)
 [group('tracker')]
