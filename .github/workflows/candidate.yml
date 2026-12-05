@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
+      - uses: rknightion/.github/.github/actions/setup-uv@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
       - id: classify
         shell: bash
         env:
@@ -74,7 +74,7 @@ jobs:
       - id: tools
         shell: bash
         run: just ci-tool-versions >> "$GITHUB_OUTPUT"
-      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
+      - uses: rknightion/.github/.github/actions/setup-uv@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.tools.outputs.go }}
@@ -137,7 +137,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
+      - uses: rknightion/.github/.github/actions/setup-uv@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: unsigned-rpm-*
@@ -181,7 +181,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
+      - uses: rknightion/.github/.github/actions/setup-uv@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: candidate-*
