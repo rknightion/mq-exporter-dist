@@ -28,7 +28,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - uses: rknightion/.github/.github/actions/setup-uv@19e19a3020965abc8c033b2f9a045e3f520b264c # v1.42.4
+      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
       - name: Verify source identity before retrieving keys
         id: source
         env:
@@ -45,7 +45,7 @@ jobs:
       - name: Prepare signing tools without key access
         run: just build-rpm-signer
       - name: Retrieve dedicated signing subkey
-        uses: rknightion/.github/.github/actions/bao-secret@19e19a3020965abc8c033b2f9a045e3f520b264c # v1.42.4
+        uses: rknightion/.github/.github/actions/bao-secret@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
         with:
           role: rknightion-mq-exporter-dist-rpm-signing
           path: rknightion/mq-exporter-dist-rpm-signing
@@ -70,7 +70,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - uses: rknightion/.github/.github/actions/setup-uv@19e19a3020965abc8c033b2f9a045e3f520b264c # v1.42.4
+      - uses: rknightion/.github/.github/actions/setup-uv@ded092eb0d69fd0f1a7581c8d8f1f74919b56abc # v1.42.5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed-rpm-candidate
