@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # renovate: datasource=golang-version depName=go
-go_version := "1.27.4"
+go_version := "1.27.5"
 python_version := trim(read(".python-version"))
 
 # renovate: datasource=rpm depName=rpm-build
