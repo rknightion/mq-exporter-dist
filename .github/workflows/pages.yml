@@ -20,7 +20,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
           just-version: '1.59.0'
-      - uses: rknightion/.github/.github/actions/setup-uv@f103ce475506e7b7d9e1be3666fe09477bf5e381 # v1.45.2
+      - uses: rknightion/.github/.github/actions/setup-uv@811bf676f938740426a100c26e336238387dfb0d # v1.47.0
       - run: just docs-build
       - run: just public-check
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
