@@ -98,11 +98,11 @@ class RPMTests(unittest.TestCase):
                 "sbom.cdx.json",
             )
             archive, sums = self._write_archive(
-                directory, common + ("mq_prometheus",), unsafe_member="../outside"
+                directory, (*common, "mq_prometheus"), unsafe_member="../outside"
             )
             with self.assertRaises(ValueError):
                 rpm.verified_payload(archive, sums)
-            archive, sums = self._write_archive(directory, common + ("mq_prometheus",))
+            archive, sums = self._write_archive(directory, (*common, "mq_prometheus"))
             self.assertEqual(rpm.verified_payload(archive, sums)[1]["exporter"], "prometheus")
             sums.write_text("0" * 64 + "  " + archive.name + "\n")
             with self.assertRaises(ValueError):
@@ -120,7 +120,7 @@ class RPMTests(unittest.TestCase):
                 "sbom.cdx.json",
             )
             archive, sums = self._write_archive(
-                directory, common + ("mq_otel",), exporter="otel", binary="mq_otel"
+                directory, (*common, "mq_otel"), exporter="otel", binary="mq_otel"
             )
             payload, metadata, _ = rpm.verified_payload(archive, sums)
             self.assertEqual(len(payload), 9)
@@ -139,7 +139,7 @@ class RPMTests(unittest.TestCase):
                 "update.sh",
                 "known-releases.json",
             )
-            archive, sums = self._write_archive(directory, common + ("mq_prometheus",))
+            archive, sums = self._write_archive(directory, (*common, "mq_prometheus"))
             payload, metadata, _ = rpm.verified_payload(archive, sums)
             self.assertEqual(len(payload), 11)
             self.assertEqual(metadata["exporter"], "prometheus")
@@ -156,7 +156,7 @@ class RPMTests(unittest.TestCase):
                 "sbom.cdx.json",
             )
             archive, sums = self._write_archive(
-                directory, common + ("mq_prometheus_custom",), binary="mq_prometheus_custom"
+                directory, (*common, "mq_prometheus_custom"), binary="mq_prometheus_custom"
             )
             with self.assertRaises(ValueError):
                 rpm.verified_payload(archive, sums)

@@ -167,8 +167,8 @@ def sign(directory, output, source):
             "--passphrase-file",
             "/secrets/passphrase",
         ]
-        run(gpg + ["--import", "/secrets/key.asc"])
-        listing = run(gpg + ["--with-colons", "--list-secret-keys"]).decode().splitlines()
+        run([*gpg, "--import", "/secrets/key.asc"])
+        listing = run([*gpg, "--with-colons", "--list-secret-keys"]).decode().splitlines()
         sec = [line.split(":") for line in listing if line.startswith("sec:")]
         sub = [line.split(":") for line in listing if line.startswith("ssb:")]
         fingerprints = [line.split(":")[9] for line in listing if line.startswith("fpr:")]
@@ -237,8 +237,8 @@ def sign(directory, output, source):
         (output / "SHA256SUMS").write_text(sums)
         for name in ("repodata/repomd.xml", "SHA256SUMS"):
             run(
-                gpg
-                + [
+                [
+                    *gpg,
                     "--local-user",
                     signing + "!",
                     "--digest-algo",

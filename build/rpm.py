@@ -240,8 +240,8 @@ def main():
             image,
         ]
         subprocess.run(
-            command
-            + [
+            [
+                *command,
                 "rpmbuild",
                 "-bb",
                 "--define",
@@ -258,16 +258,16 @@ def main():
         )
         built = work / "rpmbuild/RPMS/x86_64" / target.name
         requirements = subprocess.check_output(
-            command + ["rpm", "-qp", "--requires", "/work/rpmbuild/RPMS/x86_64/" + target.name],
+            [*command, "rpm", "-qp", "--requires", "/work/rpmbuild/RPMS/x86_64/" + target.name],
             text=True,
         )
         tooling = subprocess.check_output(
-            command + ["rpm", "-qa", "--qf", "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n"], text=True
+            [*command, "rpm", "-qa", "--qf", "%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n"], text=True
         )
         # Decode the actual RPM payload and scan it before releasing any bytes.
         subprocess.run(
-            command
-            + [
+            [
+                *command,
                 "bash",
                 "-euo",
                 "pipefail",

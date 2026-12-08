@@ -478,7 +478,7 @@ def main():
             run("git", "apply", "--check", str(negative_patch), cwd=source)
             run("git", "apply", str(negative_patch), cwd=source)
             negative_result = subprocess.run(
-                base + ["go", "test", "-mod=vendor", test_pkg, "-run", "TestQDepthHighLimit"],
+                [*base, "go", "test", "-mod=vendor", test_pkg, "-run", "TestQDepthHighLimit"],
                 text=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -685,13 +685,13 @@ def main():
         }
         if any(d.lower() not in allowed and not d.lower().startswith("api-ms-win-") for d in dlls):
             raise RuntimeError("undeclared PE DLL import")
-        env["PATH"] = str(work / "mq/bin64") + ";" + os.environ["SystemRoot"] + "\\System32"
+        env["PATH"] = str(work / "mq/bin64") + ";" + os.environ["SYSTEMROOT"] + "\\System32"
         run(str(output / (binary + ".exe")), "--help", env=env)
         config = run(str(output / "mq-dist.exe"), "config", "--qmgr", "QM1", *config_args, env=env)
         (output / "config.json").write_text(config, encoding="utf-8")
         run(str(output / "mq-config-check.exe"), "-f", str(output / "config.json"), env=env)
         run(
-            str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+            str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
             "-NoProfile",
             "-File",
             str(ROOT / "tests/windows-runtime.ps1"),
