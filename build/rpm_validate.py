@@ -56,8 +56,8 @@ def main():
             image,
         ]
         if args.signed:
-            subprocess.run(command + ["bash", "/project/tests/rpm-signatures.sh"], check=True)
-        subprocess.run(command + ["bash", "/project/tests/rpm-install.sh"], check=True)
+            subprocess.run([*command, "bash", "/project/tests/rpm-signatures.sh"], check=True)
+        subprocess.run([*command, "bash", "/project/tests/rpm-install.sh"], check=True)
         print(
             platform + ": transaction tests passed; native SELinux/systemd not tested", flush=True
         )
