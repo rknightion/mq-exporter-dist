@@ -1,9 +1,9 @@
 {
   "upstream_tag": "v6.0.0",
   "upstream_commit": "7bce9b8ef9ef513ff77688f022929843d5ba7eaf",
-  "go_version": "1.27.3",
-  "go_linux_sha256": "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40",
-  "go_windows_sha256": "f26081f438319757f8a1b46d7d0b2c5ec7583d4038e485e0aa725cfde7885fff",
+  "go_version": "1.27.5",
+  "go_linux_sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+  "go_windows_sha256": "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847",
   "mq_sdk_version": "9.3.0.27",
   "mq_linux_sha256": "3642ea4adf06e5aeb8744fd947b524fe071ef62305efc312b911092866c8655f",
   "mq_windows_sha256": "e1e7dcf2ae1b566b816953864ec140d2ff87ad2da32bbbd73ae58dadfdfed419",
