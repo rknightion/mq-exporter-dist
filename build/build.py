@@ -115,7 +115,7 @@ def prepare_service(work, cache):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(z.read(name))
     (wrapper / "go.mod").write_text(
-        "module github.com/rknightion/mq-exporter-dist/service\n\ngo 1.27.3\n\nrequire golang.org/x/sys "
+        "module github.com/rknightion/mq-exporter-dist/service\n\ngo 1.27.5\n\nrequire golang.org/x/sys "
         + version
         + "\n"
     )
