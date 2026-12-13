@@ -6,6 +6,7 @@
   <title>{% if page and page.title %}{{ page.title|e }} · {% endif %}MQ exporters</title>
   <meta name="description" content="{{ config.site_description|e }}">
   {% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url|e }}">{% endif %}
+  <link rel="icon" href="{{ 'assets/brand/mark.svg'|url }}">
   <link rel="stylesheet" href="{{ 'assets/styles/tokens.css'|url }}">
   <link rel="stylesheet" href="{{ 'assets/styles/fonts.css'|url }}">
   <link rel="stylesheet" href="{{ 'assets/style.css'|url }}">
@@ -14,7 +15,10 @@
 <body>
   <a class="skip-link" href="#content">Skip to content</a>
   <header class="masthead">
-    <a class="brand" href="{{ nav.homepage.url|url }}"><span class="wordmark">m7kni<span aria-hidden="true"> / </span></span><span>MQ exporters</span></a>
+    <a class="brand" href="{{ nav.homepage.url|url }}">
+      <img src="{{ 'assets/brand/mark-dark.svg'|url }}" width="30" height="30" alt="">
+      <span class="wordmark">m7kni<span aria-hidden="true"> / </span></span><span>MQ exporters</span>
+    </a>
     <div class="header-actions">
       <a href="{{ config.repo_url }}">Source</a>
       <a class="button primary" href="{{ config.repo_url }}/releases">Download</a>
@@ -23,6 +27,12 @@
   </header>
   <div class="layout">
     <aside class="sidebar">
+      <section class="search" aria-label="Search documentation" data-index="{{ 'search/search_index.json'|url }}" data-root="{{ '.'|url }}" hidden>
+        <label for="search-input">Search documentation</label>
+        <input id="search-input" type="search" placeholder="Queue patterns, offline…" autocomplete="off">
+        <p id="search-status" role="status"></p>
+        <ul id="search-results"></ul>
+      </section>
       <details class="guide-menu" open>
         <summary>Documentation</summary>
         <nav aria-label="Documentation">
@@ -35,15 +45,9 @@
         {% endfor %}
         </nav>
       </details>
-      <section class="search" aria-label="Search documentation" data-index="{{ 'search/search_index.json'|url }}" data-root="{{ '.'|url }}" hidden>
-        <label for="search-input">Search documentation</label>
-        <input id="search-input" type="search" placeholder="Queue patterns, offline…" autocomplete="off">
-        <p id="search-status" role="status"></p>
-        <ul id="search-results"></ul>
-      </section>
       <p class="sidebar-note">Community packages<br>IBM MQ runtime required</p>
     </aside>
-    <main id="content" tabindex="-1">
+    <main id="content" tabindex="-1"{% if page and page.is_homepage %} class="home"{% endif %}>
       {% block content %}{{ page.content }}{% endblock %}
       {% if page %}<nav class="page-links" aria-label="Previous and next pages">
         {% if page.previous_page %}<a href="{{ page.previous_page.url|url }}">← {{ page.previous_page.title|e }}</a>{% endif %}

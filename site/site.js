@@ -13,6 +13,16 @@
     try { localStorage.setItem('mq-docs-theme', root.dataset.theme); } catch { /* Optional preference. */ }
   });
   if (matchMedia('(max-width: 760px)').matches) document.querySelector('.guide-menu').open = false;
+  // Put wide tables and command examples in the tab order only when they scroll.
+  const scrollable = document.querySelectorAll('main pre, main table');
+  function updateTabOrder() {
+    for (const block of scrollable) {
+      if (block.scrollWidth > block.clientWidth) block.tabIndex = 0;
+      else block.removeAttribute('tabindex');
+    }
+  }
+  document.fonts.ready.then(updateTabOrder);
+  window.addEventListener('resize', updateTabOrder);
   const search = document.querySelector('.search');
   const input = document.getElementById('search-input');
   const status = document.getElementById('search-status');
