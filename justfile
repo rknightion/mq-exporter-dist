@@ -5,7 +5,7 @@ go_version := "1.27.5"
 python_version := trim(read(".python-version"))
 
 # renovate: datasource=rpm depName=rpm-build
-rpm_build_version := "4.14.3-34.el8_10"
+rpm_build_version := "4.14.3-36.el8_10"
 
 # renovate: datasource=rpm depName=rpm-sign
 rpm_sign_version := "v4.16.1.3-45.el9_9"
