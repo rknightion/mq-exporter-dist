@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 368" width="960" height="368" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">IBM MQ exporters deployment architecture</title>
+  <desc id="arch-desc">Precompiled mq_prometheus and mq_otel binaries dynamically load existing IBM MQ C libraries on Linux or Windows hosts and expose metrics to Prometheus, Grafana Alloy or an OTLP receiver.</desc>
+  <defs>
+    <marker id="arrow-mint" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#65e6cb"/>
+    </marker>
+    <marker id="arrow-gold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#ffbf47"/>
+    </marker>
+    <style>
+      .sans { font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Outer Orbit canvas -->
+  <rect x="0" y="0" width="960" height="368" rx="16" fill="#07191c"/>
+  <rect x="0.75" y="0.75" width="958.5" height="366.5" rx="15.25" fill="none" stroke="#25484b" stroke-width="1.5"/>
+
+  <!-- Top eyebrow bar -->
+  <text x="36" y="34" class="sans" font-size="11.5" font-weight="700" letter-spacing="1.4" fill="#8cebd2">DEPLOYMENT ARCHITECTURE</text>
+  <text x="924" y="34" text-anchor="end" class="sans" font-size="11.5" font-weight="500" fill="#b4cdc8">Single exporter per package · IBM MQ runtime not bundled</text>
+  <line x1="36" y1="48" x2="924" y2="48" stroke="#1b3439" stroke-width="1"/>
+
+  <!-- Left column: IBM MQ Runtime -->
+  <rect x="36" y="70" width="228" height="202" rx="12" fill="#10282b" stroke="#335557" stroke-width="1.5"/>
+  <text x="56" y="104" class="sans" font-size="17" font-weight="700" fill="#f6fcf3">IBM MQ runtime</text>
+  <text x="56" y="126" class="sans" font-size="12.5" fill="#b4cdc8">Existing licensed host install</text>
+
+  <rect x="56" y="144" width="188" height="36" rx="8" fill="#1b3439" stroke="#25484b" stroke-width="1"/>
+  <text x="68" y="166" class="mono" font-size="12" fill="#d6efeb">Local QM1 bindings</text>
+
+  <rect x="56" y="190" width="188" height="36" rx="8" fill="#1b3439" stroke="#25484b" stroke-width="1"/>
+  <text x="68" y="212" class="mono" font-size="12" fill="#d6efeb">Remote SVRCONN client</text>
+
+  <text x="56" y="252" class="sans" font-size="11.5" font-weight="600" fill="#8cebd2">MQ 9.3.0+ · dedicated mqmon</text>
+
+  <!-- Connectors: Left -> Middle -->
+  <path d="M 264 146 L 310 146 L 310 118 L 348 118" fill="none" stroke="#65e6cb" stroke-width="2" marker-end="url(#arrow-mint)"/>
+  <path d="M 264 196 L 310 196 L 310 224 L 348 224" fill="none" stroke="#ffbf47" stroke-width="2" marker-end="url(#arrow-gold)"/>
+  <rect x="276" y="159" width="68" height="24" rx="6" fill="#07191c" stroke="#335557" stroke-width="1"/>
+  <text x="310" y="175" text-anchor="middle" class="mono" font-size="10.5" fill="#d6efeb">MQ libs</text>
+
+  <!-- Middle top card: mq_prometheus -->
+  <rect x="356" y="70" width="268" height="94" rx="12" fill="#10282b" stroke="#65e6cb" stroke-width="1.5"/>
+  <text x="374" y="98" class="mono" font-size="15.5" font-weight="700" fill="#8cebd2">mq_prometheus</text>
+  <rect x="518" y="81" width="90" height="22" rx="6" fill="#113d3c"/>
+  <text x="563" y="96" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#8cebd2">+ QDEPTHHI</text>
+  <text x="374" y="122" class="sans" font-size="12.5" fill="#f6fcf3">HTTP endpoint on 127.0.0.1:9157</text>
+  <text x="374" y="144" class="mono" font-size="11" fill="#b4cdc8">mq-exporter-dist · mq-prometheus RPM</text>
+
+  <!-- Middle bottom card: mq_otel -->
+  <rect x="356" y="178" width="268" height="94" rx="12" fill="#10282b" stroke="#ffbf47" stroke-width="1.5"/>
+  <text x="374" y="206" class="mono" font-size="15.5" font-weight="700" fill="#ffbf47">mq_otel</text>
+  <rect x="530" y="189" width="78" height="22" rx="6" fill="#462f16"/>
+  <text x="569" y="204" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#ffcf8a">OTLP push</text>
+  <text x="374" y="230" class="sans" font-size="12.5" fill="#f6fcf3">Pushes via OTLP gRPC or HTTP</text>
+  <text x="374" y="252" class="mono" font-size="11" fill="#b4cdc8">mq-otel-dist · mq-otel RPM</text>
+
+  <!-- Connectors: Middle -> Right -->
+  <line x1="624" y1="117" x2="684" y2="117" stroke="#65e6cb" stroke-width="2" marker-end="url(#arrow-mint)"/>
+  <text x="654" y="108" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#8cebd2">scrape</text>
+
+  <line x1="624" y1="225" x2="684" y2="225" stroke="#ffbf47" stroke-width="2" marker-end="url(#arrow-gold)"/>
+  <text x="654" y="216" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#ffcf8a">OTLP</text>
+
+  <!-- Right top card: Prometheus / Alloy -->
+  <rect x="692" y="70" width="232" height="94" rx="12" fill="#10282b" stroke="#25484b" stroke-width="1.5"/>
+  <text x="710" y="100" class="sans" font-size="15" font-weight="700" fill="#f6fcf3">Prometheus / Alloy</text>
+  <text x="710" y="122" class="sans" font-size="12.5" fill="#d6efeb">Scrapes /metrics endpoint</text>
+  <text x="710" y="144" class="mono" font-size="11" fill="#8cebd2">job: integrations/ibm-mq</text>
+
+  <!-- Right bottom card: OTLP receiver -->
+  <rect x="692" y="178" width="232" height="94" rx="12" fill="#10282b" stroke="#25484b" stroke-width="1.5"/>
+  <text x="710" y="208" class="sans" font-size="15" font-weight="700" fill="#f6fcf3">OTLP receiver</text>
+  <text x="710" y="230" class="sans" font-size="12.5" fill="#d6efeb">Collector or metrics backend</text>
+  <text x="710" y="252" class="mono" font-size="11" fill="#ffcf8a">TLS gRPC :4317 · HTTP :4318</text>
+
+  <!-- Bottom strip: Packaging and lifecycle -->
+  <rect x="36" y="294" width="888" height="48" rx="10" fill="#002e32" stroke="#25484b" stroke-width="1"/>
+  <text x="54" y="314" class="sans" font-size="11" font-weight="700" letter-spacing="0.8" fill="#8cebd2">PACKAGING AND SERVICE LIFECYCLE</text>
+  <text x="54" y="332" class="sans" font-size="11.5" fill="#d6efeb">Linux RHEL 8/9 (systemd · tar.gz · signed RPM · update.sh rollback)  ·  Windows Server 2019 (ZIP · mq-service.exe)  ·  Offline install</text>
+</svg>

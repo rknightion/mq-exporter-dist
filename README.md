@@ -1,21 +1,27 @@
-# MQ exporters
+# IBM MQ exporters
 
 > [!WARNING]
 > Community-contributed software, provided **AS IS, without warranty of any kind**.
 > This project is not affiliated with, endorsed by, sponsored by or supported by
 > IBM or Grafana Labs.
 
-Precompiled packages and installers for [IBM's MQ exporters](https://github.com/ibm-messaging/mq-metric-samples).
-Install one exporter on a server with an existing IBM MQ runtime. You do not need
-Go, Git, a compiler, MQ SDK headers or access to Go module registries on that server.
+Precompiled Prometheus (`mq_prometheus`) and OpenTelemetry (`mq_otel`) packages
+and installers for [IBM's MQ exporters](https://github.com/ibm-messaging/mq-metric-samples),
+targeting Linux (`tar.gz` and signed RPMs) and Windows. Install an exporter on a
+server with an existing IBM MQ runtime - no Go toolchain, Git, compiler, MQ SDK
+headers or access to Go module registries is needed on the target server.
+
+![IBM MQ exporters deployment architecture showing an existing IBM MQ runtime dynamically loaded by mq_prometheus for Prometheus or Grafana Alloy scraping and by mq_otel for OTLP push on Linux and Windows hosts](site/assets/architecture.svg)
 
 ## Choose your exporter
 
 | | Prometheus | OpenTelemetry |
 |---|---|---|
 | Collector | `mq_prometheus` | `mq_otel` |
-| Delivery | Prometheus scrapes an HTTP endpoint | Sends metrics to an OTLP receiver |
-| Package prefix | `mq-exporter-dist` | `mq-otel-dist` |
+| Delivery | Prometheus or Grafana Alloy scrapes an HTTP `/metrics` endpoint | Pushes metrics to an OTLP/gRPC or OTLP/HTTP receiver |
+| Archive prefix | `mq-exporter-dist` (`tar.gz`, ZIP) | `mq-otel-dist` (`tar.gz`, ZIP) |
+| Signed RPM | `mq-prometheus` | `mq-otel` |
+| Custom track | Optional Linux [QDEPTHHI build](docs/custom.md) | Upstream-native only |
 | Get started | [Prometheus guide](docs/prometheus.md) | [OpenTelemetry guide](docs/otel.md) |
 
 Each download contains one exporter and its installation tools. You do not need
@@ -32,9 +38,26 @@ separate Prometheus and OpenTelemetry packages for Linux and Windows, and
 a Linux Prometheus build that adds a per-queue [QDEPTHHI gauge](docs/custom.md).
 Signed v6.0.0 RPMs remain current.
 
+### Quick start on Linux
+
+Download `install.sh` from a reviewed repository revision or verified release
+archive, then install a Prometheus instance against a local queue manager `QM1`
+using a dedicated `mqmon` service account:
+
+```bash
+sudo bash install.sh --version v6.0.0-2 \
+  --instance qm1 --qmgr QM1 --service-user mqmon --port 9157
+/opt/mq-exporter/qm1/mq-dist health --qmgr QM1 --url http://127.0.0.1:9157/metrics
+```
+
+Expect `connected:true,status:2` in the health output, then confirm queue metrics
+in your monitoring backend.
+
+### Installation guides
+
 1. Check the [platform requirements](docs/compatibility.md) and your installed MQ runtime.
-2. Follow the [Linux installation guide](docs/linux.md) or [Windows installation guide](docs/windows.md).
-3. Check the MQ connection and expected queues using your [exporter's guide](docs/prometheus.md).
+2. Follow the [Linux guide](docs/linux.md) (including [offline installation](docs/linux.md#install-offline)), the [RPM guide](docs/rpm.md) or the [Windows guide](docs/windows.md).
+3. Check the MQ connection and expected queues using the [Prometheus guide](docs/prometheus.md) or [OpenTelemetry guide](docs/otel.md).
 
 Installers support online and offline installation. They preserve existing
 configuration by default and do not create MQ objects or change MQ permissions,
@@ -47,7 +70,8 @@ per instance, and `update.sh --custom` / `--native` switches instances between b
 Initial targets are Linux x86-64 on RHEL 8.10 / glibc 2.28 and RHEL 9.x /
 glibc 2.34, with IBM MQ 9.3.0 or newer; and Windows Server 2019 amd64.
 Live MQ 9.3.0.35 lifecycle checks passed in the disposable lab; exact 9.3.0.27
-server local-bindings acceptance remains outstanding. See the compatibility matrix.
+server local-bindings acceptance remains outstanding. See the
+[compatibility matrix](docs/compatibility.md).
 
 Target servers need an existing licensed 64-bit IBM MQ installation and a
 dedicated service account with the required MQ permissions. The executables

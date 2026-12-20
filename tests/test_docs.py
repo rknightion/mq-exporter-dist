@@ -19,6 +19,14 @@ class DocsTest(unittest.TestCase):
 
     def test_links(self):
         self.assertEqual(render("[Matrix](docs/compatibility.md)"), "[Matrix](compatibility.md)")
+        self.assertEqual(
+            render("[Offline](docs/linux.md#install-offline)"),
+            "[Offline](linux.md#install-offline)",
+        )
+        self.assertEqual(
+            render("![Architecture](site/assets/architecture.svg)"),
+            "![Architecture](assets/architecture.svg)",
+        )
         self.assertIn(
             "https://github.com/rknightion/mq-exporter-dist/blob/main/examples/",
             render("[Example](examples/prometheus.yml)"),
