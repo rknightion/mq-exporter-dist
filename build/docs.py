@@ -32,8 +32,10 @@ PAGES = {
 
 def render(text):
     text = text.replace("](../README.md)", "](index.md)")
+    text = text.replace("](site/assets/", "](assets/")
     for source, destination in PAGES.items():
         text = text.replace("](" + source + ")", "](" + destination + ")")
+        text = text.replace("](" + source + "#", "](" + destination + "#")
     for directory in ("examples", "build"):
         text = text.replace(
             "](" + directory + "/",

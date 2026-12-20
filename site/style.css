@@ -134,6 +134,7 @@ button, .button {
 
 /* The illustration is reserved for the landing page. */
 main { min-width: 0; padding: var(--space-6) 0 var(--space-8); overflow-wrap: anywhere; }
+main img { display: block; max-width: 100%; height: auto; margin: var(--space-5) 0; }
 h1, h2, h3 { line-height: 1.2; letter-spacing: -0.025em; }
 h1 { font-size: clamp(30px, 3vw, 40px); margin: 0 0 var(--space-6); }
 .home h1 {
