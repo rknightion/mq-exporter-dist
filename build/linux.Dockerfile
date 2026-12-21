@@ -1,4 +1,4 @@
-FROM registry.access.redhat.com/ubi8/ubi@sha256:2e93513745450eeb458736cffc9d3be9bde5b2161c4a8616d356ded45052cf50
+FROM registry.access.redhat.com/ubi8/ubi@sha256:b78b389349291692d36b5bd30fe8376dec2444536ead08e5643701fd14f86c44
 # Incident workaround until the distro ships a fixed CA package; public roots only.
 COPY build/ca-blocklist/*.pem /etc/pki/ca-trust/source/blacklist/
 COPY build/ca-blocklist/*.pem /etc/pki/ca-trust/source/blocklist/
