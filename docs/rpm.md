@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # RPM installation
 
 Separate `mq-prometheus` and `mq-otel` RPMs wrap the tested Linux archive

@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Installation safety
 
 Release selection is always explicit. There is no moving `latest` resolver. HTTPS

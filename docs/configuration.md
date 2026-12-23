@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Configure an exporter
 
 Both installers generate UTF-8 JSON that IBM's YAML reader accepts. Keep JSON

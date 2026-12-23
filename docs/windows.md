@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Install on Windows
 
 The PowerShell installer installs a precompiled exporter with a Windows service

@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Compatibility
 
 All platform support is provisional. Check these limits before deploying a

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # MQ OpenTelemetry exporter
 
 [IBM's upstream mq_otel](https://github.com/ibm-messaging/mq-metric-samples/tree/v6.0.0/cmd/mq_otel)

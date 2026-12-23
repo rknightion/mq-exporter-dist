@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Install on Linux
 
 The Bash installer installs a precompiled exporter and a systemd service. It

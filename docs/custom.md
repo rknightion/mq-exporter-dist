@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Custom QDEPTHHI build
 
 The custom build is IBM's `mq_prometheus` from the same pinned upstream revision,
