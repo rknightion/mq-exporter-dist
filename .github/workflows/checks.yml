@@ -25,7 +25,7 @@ jobs:
           just-version: '1.60.0'
       - id: tools
         run: just ci-tool-versions >> "$GITHUB_OUTPUT"
-      - uses: rknightion/.github/.github/actions/setup-uv@00c7da1ee27cfff6f8b8bf63bb4cec91a99414b1 # v1.63.0
+      - uses: rknightion/.github/.github/actions/setup-uv@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
       - run: uv sync --locked --group docs --no-build
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -37,7 +37,7 @@ jobs:
   # ci-success requires it on a pull request and skipped otherwise.
   actionlint:
     if: github.event_name == 'pull_request'
-    uses: rknightion/.github/.github/workflows/actionlint.yml@00c7da1ee27cfff6f8b8bf63bb4cec91a99414b1 # v1.63.0
+    uses: rknightion/.github/.github/workflows/actionlint.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
     permissions:
       contents: read
 
@@ -47,7 +47,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@00c7da1ee27cfff6f8b8bf63bb4cec91a99414b1 # v1.63.0
+    uses: rknightion/.github/.github/workflows/zizmor.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
     with:
       enforce: true
 
@@ -58,7 +58,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@00c7da1ee27cfff6f8b8bf63bb4cec91a99414b1 # v1.63.0
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
 
   # Single required status check. Branch protection on `main` requires ONLY this job, so the gate's
   # jobs can be added or renamed without re-touching protection.
