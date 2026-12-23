@@ -170,9 +170,9 @@ publish version sha: publish-check
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
     output=$(uv run --locked python -c 'import sys; sys.path.insert(0, "build"); import versions; v = versions.parse(sys.argv[1]); print(v.track, "true" if v.prerelease else "false")' "$version")
     read -r track prerelease <<<"$output"
-    args=(--target "$sha" --title "$version" --notes-file docs/candidate-notes.md)
+    args=(--target "$sha" --title "$version" --notes-file build/candidate-notes.md)
     if [[ "$track" == custom ]]; then
-      args=(--target "$sha" --title "$version" --notes-file docs/custom-notes.md --latest=false)
+      args=(--target "$sha" --title "$version" --notes-file build/custom-notes.md --latest=false)
     fi
     if [[ "$prerelease" == true ]]; then args+=(--prerelease); fi
     gh release create "$version" dist/* "${args[@]}"

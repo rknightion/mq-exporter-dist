@@ -48,7 +48,7 @@
       <p class="sidebar-note">Community packages<br>IBM MQ runtime required</p>
     </aside>
     <main id="content" tabindex="-1"{% if page and page.is_homepage %} class="home"{% endif %}>
-      {% block content %}{{ page.content }}{% endblock %}
+      {% block content %}{% if page.meta.kind %}{% set pills %}<p class="page-pills"><span>{{ page.meta.kind|capitalize|e }}</span> <span>For {{ page.meta.reader|e }}s</span></p>{% endset %}{{ page.content|replace('</h1>', '</h1>' ~ pills, 1) }}{% else %}{{ page.content }}{% endif %}{% endblock %}
       {% if page %}<nav class="page-links" aria-label="Previous and next pages">
         {% if page.previous_page %}<a href="{{ page.previous_page.url|url }}">← {{ page.previous_page.title|e }}</a>{% endif %}
         {% if page.next_page %}<a href="{{ page.next_page.url|url }}">{{ page.next_page.title|e }} →</a>{% endif %}

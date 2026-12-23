@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: contributor
+---
+
 # Building the packages
 
 These instructions are for build machines. Target servers use the precompiled
@@ -161,3 +166,8 @@ uses the `docs` dependency group in `uv.lock` and installs wheels only.
 Run `just docs-lock` after changing a dependency pin. The Pages workflow
 deploys main and does not publish binary releases. Theme assets use m7kni design
 tokens and self-hosted fonts; font licenses are included in the site payload.
+
+Each page under `docs/` needs `kind` and `reader` front matter, which the site
+shows under the title. `build/docs.py` sets them for `SECURITY.md`. The **Check
+the docs** CI step fails on a missing field or a dead link. The release notes are
+in `build/candidate-notes.md` and `build/custom-notes.md`.

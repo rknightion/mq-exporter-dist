@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Prometheus
 
 [IBM's mq_prometheus](https://github.com/ibm-messaging/mq-metric-samples/tree/v6.0.0/cmd/mq_prometheus)

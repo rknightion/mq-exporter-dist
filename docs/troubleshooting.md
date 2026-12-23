@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Troubleshooting
 
 Check service logs first. Keep detailed output private; use synthetic names if

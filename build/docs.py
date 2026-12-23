@@ -29,6 +29,9 @@ PAGES = {
     },
 }
 
+# Published pages from outside docs/ get their kind and reader here, so GitHub shows them plain.
+FRONT_MATTER = {"SECURITY.md": "---\nkind: guide\nreader: operator\n---\n\n"}
+
 
 def render(text):
     text = text.replace("](../README.md)", "](index.md)")
@@ -64,7 +67,7 @@ def main():
     for original, destination in PAGES.items():
         text = render((ROOT / original).read_text(encoding="utf-8"))
         inspect(text.encode(), original)
-        (source / destination).write_text(text, encoding="utf-8")
+        (source / destination).write_text(FRONT_MATTER.get(original, "") + text, encoding="utf-8")
     shutil.copytree(ROOT / "site/assets", source / "assets")
     shutil.copyfile(ROOT / "site/style.css", source / "assets/style.css")
     shutil.copyfile(ROOT / "site/site.js", source / "assets/site.js")
