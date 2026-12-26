@@ -167,7 +167,10 @@ if [[ $exporter == prometheus ]]; then
 fi
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'Linux x86-64 required'
 glibc=$(system_tool getconf GNU_LIBC_VERSION)
-[[ $glibc == 'glibc 2.28' || $glibc == 'glibc 2.34' ]] || die 'initial targets require glibc 2.28 or 2.34'
+if [[ $glibc != 'glibc 2.28' && $glibc != 'glibc 2.34' ]]; then
+  [[ $glibc =~ ^glibc\ [0-9]{1,3}\.[0-9]{1,3}$ ]] || glibc=unknown
+  die "initial targets require glibc 2.28 or 2.34; detected: $glibc"
+fi
 ((EUID==0)) || die 'run installation as root'
 id "$account" >/dev/null 2>&1 || die 'service account does not exist'
 if selinux_active; then
@@ -175,24 +178,29 @@ if selinux_active; then
 fi
 [[ $(id -u "$account") != 0 ]] || die 'service account must not be root'
 for path_role in root mq; do
-  p=${!path_role}
-  [[ $p == /* && $p != / && $p != *..* && $p =~ ^[a-zA-Z0-9/\ ._()-]+$ ]] || die 'unsafe installation path'
-  case "$p" in /home/*|/root/*|/tmp/*|/var/tmp/*) die 'path is hidden by service sandbox';; esac
-  [[ $(realpath -m "$p") == "$p" ]] || die 'noncanonical or symlinked path'
+  p=${!path_role} option=--root
+  [[ $path_role != mq ]] || option=--mq-path
+  [[ $p == /* && $p != / && $p != *..* && $p =~ ^[a-zA-Z0-9/\ ._()-]+$ ]] || die "unsafe installation path ($option)"
+  case "$p" in /home/*|/root/*|/tmp/*|/var/tmp/*) die "path is hidden by service sandbox: $p";; esac
+  [[ $(realpath -m "$p") == "$p" ]] || die "noncanonical or symlinked path: $p"
   ancestor=$p
   mq_owner_path=''
   [[ $path_role != mq ]] || mq_owner_path=$mq
   while [[ $ancestor != / ]]; do
     if [[ -e $ancestor ]]; then
-      trusted_directory_owner "$ancestor" "$(stat -c %u "$ancestor")" "$mq_owner_path" || die 'installation ancestors must be root-owned (MQ runtime may be mqm-owned)'
-      perm=$(stat -c %a "$ancestor"); (( (8#$perm & 0022) == 0 )) || die 'installation ancestor is group/world writable'
+      trusted_directory_owner "$ancestor" "$(stat -c %u "$ancestor")" "$mq_owner_path" || die "installation ancestors must be root-owned (MQ runtime may be mqm-owned): $ancestor"
+      perm=$(stat -c %a "$ancestor"); (( (8#$perm & 0022) == 0 )) || die "installation ancestor is group/world writable: $ancestor"
     fi
     ancestor=$(dirname "$ancestor")
   done
 done
-[[ -r $mq/lib64/libmqm_r.so ]] || die 'existing 64-bit MQ runtime missing'
-mqversion=$(env LD_LIBRARY_PATH="$mq/lib64:/usr/lib64:/lib64" "$mq/bin/dspmqver" -f 2) || die 'MQ runtime version unavailable'
-[[ $(awk '$1=="Version:" {print $2}' <<< "$mqversion") =~ ^(9\.([3-9]|[1-9][0-9]+)|[1-9][0-9]+\.[0-9]+)\.[0-9]+(\.[0-9]+)?$ ]] || die 'MQ 9.3.0 or newer required'
+[[ -r $mq/lib64/libmqm_r.so ]] || die "existing 64-bit MQ runtime missing: $mq/lib64/libmqm_r.so"
+mqversion=$(env LD_LIBRARY_PATH="$mq/lib64:/usr/lib64:/lib64" "$mq/bin/dspmqver" -f 2 2>/dev/null) || die "MQ runtime version unavailable: $mq/bin/dspmqver"
+mqversion=$(awk '$1=="Version:" {print $2}' <<< "$mqversion")
+if [[ ! $mqversion =~ ^(9\.([3-9]|[1-9][0-9]+)|[1-9][0-9]+\.[0-9]+)\.[0-9]+(\.[0-9]+)?$ ]]; then
+  [[ $mqversion =~ ^[0-9]{1,9}(\.[0-9]{1,9}){1,3}$ ]] || mqversion=unknown
+  die "MQ 9.3.0 or newer required; detected: $mqversion ($mq/bin/dspmqver)"
+fi
 command -v systemctl >/dev/null || die 'systemd required'
 command -v runuser >/dev/null || die 'runuser required'
 if [[ -n $password ]]; then
@@ -203,16 +211,22 @@ if [[ -n $password ]]; then
 fi
 dest=$root/$instance
 unit=mq-exporter-$instance.service
-[[ $(realpath -m "$dest") == "$dest" ]] || die 'symlinked instance directory'
+[[ $(realpath -m "$dest") == "$dest" ]] || die "symlinked instance directory: $dest"
 if [[ -e $dest ]]; then
-  [[ -d $dest && $(stat -c %u "$dest") == 0 ]] || die 'instance directory must be root-owned'
-  perm=$(stat -c %a "$dest"); (( (8#$perm & 0022) == 0 )) || die 'instance directory must not be group/world writable'
+  [[ -d $dest && $(stat -c %u "$dest") == 0 ]] || die "instance directory must be root-owned: $dest"
+  perm=$(stat -c %a "$dest"); (( (8#$perm & 0022) == 0 )) || die "instance directory must not be group/world writable: $dest"
 fi
-[[ ! -e /etc/systemd/system/$unit || -f $dest/identity ]] || die 'unit exists outside this installer'
+[[ ! -e /etc/systemd/system/$unit || -f $dest/identity ]] || die "unit exists outside this installer: /etc/systemd/system/$unit"
+port_owner() {
+  local dir=${1%/port} owner
+  owner=${dir##*/}
+  [[ $owner =~ ^[a-z][a-z0-9-]{0,39}$ ]] || owner=unknown
+  printf '%s' "$owner"
+}
 if [[ -d $root && $exporter == prometheus ]]; then
   for p in "$root"/*/port; do
     [[ -f $p && $p != "$dest/port" ]] || continue
-    [[ $(<"$p") != "$port" ]] || die 'port already reserved by another instance'
+    [[ $(<"$p") != "$port" ]] || die "port already reserved by another instance: $(port_owner "$p")"
   done
 fi
 scratch=$(mktemp -d /var/tmp/mq-exporter-install.XXXXXXXX)
@@ -246,13 +260,48 @@ for value in "$qmgr" "$port" "$account" "$mq" "$mode" "$channel" "$conn" "$ccdt"
 done > "$scratch/identity"
 # Keep the legacy Prometheus identity byte-for-byte compatible.
 if [[ $exporter == otel ]]; then printf '%s\n' otel "$endpoint" "$insecure" >> "$scratch/identity"; fi
+identity_changes() {
+  # The identity is positional; report only the names, never the stored values.
+  local fields=(qmgr port account mq mode channel connName ccdt exporter endpoint insecure)
+  local installed=() candidate=() changed=() i
+  if ! mapfile -t -n "${#fields[@]}" installed 2>/dev/null < "$dest/identity"; then
+    printf 'unreadable identity record'; return
+  fi
+  mapfile -t candidate < "$scratch/identity"
+  for i in "${!fields[@]}"; do
+    if [[ ${installed[i]+x}${installed[i]-} != "${candidate[i]+x}${candidate[i]-}" ]]; then changed+=("${fields[i]}"); fi
+  done
+  printf '%s' "${changed[*]:-record format}"
+}
 if [[ -e $dest/identity ]] && ! cmp -s "$dest/identity" "$scratch/identity"; then
-  ((repoint && replace)) || die 'instance identity differs; explicit --repoint --replace-config required'
+  ((repoint && replace)) || die "instance identity differs; explicit --repoint --replace-config required; differing fields: $(identity_changes)"
 fi
 config=$scratch/config.json
 if [[ -e $dest/config.json && $replace == 0 ]]; then config=$dest/config.json; fi
 "$helper" same-identity "$scratch/config.json" "$config"
-env LD_BIND_NOW=1 LD_LIBRARY_PATH="$mq/lib64:/usr/lib64:/lib64" timeout 20 "$scratch/payload/$binary" --help >/dev/null 2>&1 || die 'exporter load/smoke check failed'
+loader_stderr_tail() {
+  local file=$1 line detail LC_ALL=C
+  local library_error='^error while loading shared libraries: ([^[:cntrl:]]*/)?([A-Za-z0-9_.+-]{1,128}\.so(\.[A-Za-z0-9_.+-]{1,32})?: (cannot open shared object file: (No such file or directory|Permission denied)|wrong ELF class: ELFCLASS(32|64)|invalid ELF header|file too short))$'
+  local symbol_error='^symbol lookup error: [^[:cntrl:]]+: (undefined symbol: [A-Za-z_][A-Za-z0-9_]{0,127})$'
+  local version_error="^[^[:cntrl:]]+: (version \`[A-Za-z][A-Za-z0-9_.]{0,63}' not found)$"
+  # Keep only recognised loader diagnostics, not application logs, paths from
+  # stderr, or loader tracing (which can include environment values).
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line == "$file: "* ]] || continue
+    detail=${line#"$file: "}
+    if [[ $detail =~ $library_error ]]; then
+      printf 'error while loading shared libraries: %s\n' "${BASH_REMATCH[2]}"
+    elif [[ $detail =~ $symbol_error || ( $detail == *" (required by $file)" && ${detail%" (required by $file)"} =~ $version_error ) ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+    fi
+  done < "$scratch/loader.stderr" | tail -n 4
+}
+smoke_binary=$scratch/payload/$binary
+# The pipeline drains stderr but retains only its last 4 KiB in private scratch.
+if ! { env LC_ALL=C LD_BIND_NOW=1 LD_LIBRARY_PATH="$mq/lib64:/usr/lib64:/lib64" timeout 20 "$smoke_binary" --help >/dev/null; } |& tail -c 4096 > "$scratch/loader.stderr"; then
+  detail=$(loader_stderr_tail "$smoke_binary")
+  die "exporter load/smoke check failed ($smoke_binary; MQ runtime: $mq)${detail:+; loader stderr: $detail}"
+fi
 # The reader must run as the intended service user, with no inherited MQ overrides.
 chmod 755 "$scratch" "$scratch/payload"
 chown "$account" "$scratch/config.json"; chmod 600 "$scratch/config.json"
@@ -302,10 +351,10 @@ flock -n 9 || die 'another installer is active'
 # Recheck reservations after obtaining the install lock.
 for p in "$root"/*/port; do
   [[ -f $p && $p != "$dest/port" ]] || continue
-  [[ $exporter == otel || $(<"$p") != "$port" ]] || die 'port reserved by another instance'
+  [[ $exporter == otel || $(<"$p") != "$port" ]] || die "port reserved by another instance: $(port_owner "$p")"
 done
 if [[ -e $dest/identity ]] && ! cmp -s "$dest/identity" "$scratch/identity"; then
-  ((repoint && replace)) || die 'instance changed during preflight'
+  ((repoint && replace)) || die "instance changed during preflight; differing fields: $(identity_changes)"
 fi
 check_release
 for name in "$binary" mq-config-check mq-dist; do "$helper" replace "$scratch/payload/$name" "$dest/$name"; done

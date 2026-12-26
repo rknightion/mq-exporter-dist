@@ -27,6 +27,7 @@ mv /opt/mqm/bin/dspmqver /opt/mqm/bin/dspmqver.original
 cat > /opt/mqm/bin/dspmqver <<'EOF'
 #!/bin/sh
 printf 'Version: %s\n' "$(cat /tmp/test-mq-version)"
+printf 'synthetic runtime probe environment value\n' >&2
 EOF
 chmod 755 /opt/mqm/bin/dspmqver
 printf '9.2.0.99\n' > /tmp/test-mq-version
@@ -34,17 +35,30 @@ if bash "$installer" "${args[@]}" --instance qm1 --qmgr QM1 --preflight-only > /
   printf 'MQ 9.2 runtime was accepted\n' >&2; exit 1
 fi
 awk '/MQ 9.3.0 or newer required/ {found=1} END {exit !found}' /tmp/runtime-version.log
+grep -Eq 'MQ 9\.3\.0 or newer required.*9\.2\.0\.99' /tmp/runtime-version.log || { printf 'Runtime version diagnostic omitted the detected version\n' >&2; exit 1; }
+if grep -Fq 'synthetic runtime probe environment value' /tmp/runtime-version.log; then
+  printf 'Runtime version diagnostic exposed raw probe stderr\n' >&2; exit 1
+fi
 printf '9.3.0.35\n' > /tmp/test-mq-version
 bash "$installer" "${args[@]}" --instance qm1 --qmgr QM1 --preflight-only
 bash "$installer" "${args[@]}" --instance qm1 --qmgr QM1
 old=$(sha256sum "/opt/mq-exporter/qm1/$binary")
 expect_failure() { if "$@" >/tmp/expected-failure.log 2>&1; then printf 'Expected failure was accepted\n' >&2; exit 1; fi; }
 expect_failure bash "$installer" "${args[@]}" --instance qm1 --qmgr QM2
+grep -Eq 'instance identity differs.*\bqmgr\b' /tmp/expected-failure.log || { printf 'Identity diagnostic omitted the differing field\n' >&2; exit 1; }
+if grep -Eq '\bQM[12]\b' /tmp/expected-failure.log; then
+  printf 'Identity diagnostic exposed a field value\n' >&2; exit 1
+fi
 if [[ $exporter == prometheus ]]; then
   expect_failure bash "$installer" "${args[@]}" --instance qm2 --qmgr QM2
+  grep -Eq 'port already reserved by another instance.*\bqm1\b' /tmp/expected-failure.log || { printf 'Port clash diagnostic omitted the owning instance\n' >&2; exit 1; }
   expect_failure bash "$installer" "${args[@]}" --instance qm2 --qmgr QM2 --port 65536
 else
   expect_failure bash "$installer" "${args[@]}" --instance qm1 --qmgr QM1 --otlp-endpoint https://other.example.com:4318
+  grep -Eq 'instance identity differs.*\bendpoint\b' /tmp/expected-failure.log
+  if grep -Fq 'other.example.com' /tmp/expected-failure.log; then
+    printf 'Identity diagnostic exposed the endpoint value\n' >&2; exit 1
+  fi
 fi
 expect_failure bash "$installer" "${args[@]}" --instance qm1 --qmgr QM1 --queues ', ,'
 [[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
@@ -59,6 +73,24 @@ name=$(basename "$archive")
 (cd '/tmp/payload with spaces'; tar -czf "/tmp/$name" -- *)
 (cd /tmp; sha256sum "$name" > smoke.SHA256SUMS)
 expect_failure bash "$installer" --version "$version" --archive "/tmp/$name" --checksums /tmp/smoke.SHA256SUMS --service-user mqmon --instance qm1 --qmgr QM1 "${extra[@]}"
+[[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
+# A valid ELF linked to a synthetic library outside the loader's search path
+# passes archive/binary inspection, then fails before its main function runs.
+printf 'int fixture(void) { return 0; }\n' | gcc -x c - -fPIC -shared -o /tmp/libmq_installer_fixture.so
+printf 'int fixture(void); int main(void) { return fixture(); }\n' |
+  gcc -x c - -x none -L/tmp -lmq_installer_fixture -o "/tmp/payload with spaces/$binary"
+(cd '/tmp/payload with spaces'; tar -czf "/tmp/$name" -- *)
+(cd /tmp; sha256sum "$name" > smoke.SHA256SUMS)
+expect_failure bash "$installer" --version "$version" --archive "/tmp/$name" --checksums /tmp/smoke.SHA256SUMS --service-user mqmon --instance qm1 --qmgr QM1 "${extra[@]}"
+grep -Fq 'exporter load/smoke check failed' /tmp/expected-failure.log
+grep -Fq 'libmq_installer_fixture.so' /tmp/expected-failure.log || { printf 'Loader failure omitted the missing shared library\n' >&2; exit 1; }
+printf x > /opt/mqm/lib64/libmq_installer_fixture.so
+expect_failure bash "$installer" --version "$version" --archive "/tmp/$name" --checksums /tmp/smoke.SHA256SUMS --service-user mqmon --instance qm1 --qmgr QM1 "${extra[@]}"
+rm /opt/mqm/lib64/libmq_installer_fixture.so
+grep -Fq 'libmq_installer_fixture.so: file too short' /tmp/expected-failure.log
+if grep -Fq '/opt/mqm/lib64/libmq_installer_fixture.so' /tmp/expected-failure.log; then
+  printf 'Loader diagnostic exposed the loader search path\n' >&2; exit 1
+fi
 [[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
 bash "$installer" "${args[@]}" --root '/opt/mq exporter' --instance qm3 --qmgr QM3 --port 9159
 printf 'Linux installer integration: PASS; service commands mocked, no live MQ\n'

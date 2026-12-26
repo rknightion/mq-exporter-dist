@@ -22,6 +22,17 @@ class Contracts(unittest.TestCase):
         inputs = json.loads((ROOT / "build/inputs.json").read_text())
         self.assertEqual(image, inputs["linux_image"], "linux_image must match linux.Dockerfile")
 
+    def test_linux_rpm_pins_match_recorded_inputs(self):
+        dockerfile = (ROOT / "build/linux.Dockerfile").read_text()
+        inputs = json.loads((ROOT / "build/inputs.json").read_text())
+        for package, key in (
+            ("gcc", "linux_gcc"),
+            ("binutils", "linux_binutils"),
+            ("glibc-devel", "linux_glibc_devel"),
+        ):
+            pin = f"{package}-{inputs[key]}"
+            self.assertIn(pin, dockerfile, f"{key} must match linux.Dockerfile")
+
     def test_download_uses_bounded_retries_and_keeps_tls_verification(self):
         data = b"synthetic input"
         sha = hashlib.sha256(data).hexdigest()
