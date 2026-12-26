@@ -1,3 +1,4 @@
+import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -6,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Contracts(unittest.TestCase):
+    def test_linux_build_image_matches_recorded_input(self):
+        dockerfile = (ROOT / "build/linux.Dockerfile").read_text()
+        image = next(
+            line.split()[1] for line in dockerfile.splitlines() if line.startswith("FROM ")
+        )
+        inputs = json.loads((ROOT / "build/inputs.json").read_text())
+        self.assertEqual(image, inputs["linux_image"], "linux_image must match linux.Dockerfile")
+
     def test_bash_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "install/install.sh")], check=True)
 
