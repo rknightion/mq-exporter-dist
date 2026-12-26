@@ -78,7 +78,7 @@ typecheck:
 test:
     GOTOOLCHAIN=local go test ./...
     uv run --locked python -m unittest discover -s tests -p 'test_*.py'
-    pwsh -NoProfile -File tests/installer-preflight.ps1
+    pwsh -NoProfile -NonInteractive -File tests/installer-preflight.ps1
 
 # Run the pre-commit gate.
 [group('check')]

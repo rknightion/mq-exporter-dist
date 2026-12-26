@@ -135,6 +135,260 @@ class Contracts(unittest.TestCase):
         self.assertIn("not an MQ identifier", result.stderr)
         self.assertIn("--instance qm1", result.stderr)
 
+    def test_uninstall_cli_contracts(self):
+        installer = str(ROOT / "install/install.sh")
+        help_result = subprocess.run(
+            ["bash", installer, "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        for flag in ("--uninstall", "--purge", "--dry-run"):
+            self.assertIn(flag, help_result.stdout)
+
+        cases = [
+            (["--uninstall"], "--instance required"),
+            (["--uninstall", "--instance", "QM1"], "local lowercase service label"),
+            (["--purge", "--instance", "qm1"], "--purge requires --uninstall"),
+            (["--dry-run", "--instance", "qm1"], "--dry-run requires --uninstall"),
+            (["--uninstall", "--instance", "qm1", "--version", "v6.0.0"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--qmgr", "QM1"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--service-user", "mqmon"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--port", "9157"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--exporter", "otel"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--custom"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--list-qmgrs"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--preflight-only"], "cannot be used"),
+        ]
+        for args, expected in cases:
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["bash", installer, *args],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
+    def test_systemd_execstart_lines_handles_spaced_and_multiline_dropins(self):
+        lines = (ROOT / "install/install.sh").read_text().splitlines()
+        start = next(
+            i for i, line in enumerate(lines) if line.startswith("systemd_execstart_lines()")
+        )
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+        fn = "\n".join(lines[start : end + 1])
+
+        cases = [
+            (
+                "spaced reset and override",
+                "[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n",
+                ["", "/usr/bin/sleep 3600"],
+            ),
+            (
+                "tabs and trailing spaces",
+                "[Service]\n\tExecStart\t=\t/usr/bin/sleep 3600  \n",
+                ["/usr/bin/sleep 3600"],
+            ),
+            (
+                "multiline ExecStart with comment inside continuation",
+                "[Service]\nExecStart = \\\n# comment\n  /usr/bin/sleep 3600\n",
+                ["/usr/bin/sleep 3600"],
+            ),
+            (
+                "comments, blanks, and non-ExecStart keys ignored",
+                (
+                    "[Service]\n\n# ExecStart = /usr/bin/sleep 3600\n; ExecStart=/usr/bin/true\n"
+                    "ExecStartPre = /bin/true\nExecStartPost = /bin/true\n"
+                    "Description = continued \\\n  ExecStart = /usr/bin/sleep 3600\n"
+                ),
+                [],
+            ),
+            (
+                "CRLF without trailing newline",
+                "[Service]\r\nExecStart = /usr/bin/sleep 3600",
+                ["/usr/bin/sleep 3600"],
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, content, expected in cases:
+                with self.subTest(name=name):
+                    conf = Path(tmp) / "override.conf"
+                    conf.write_bytes(content.encode("utf-8"))
+                    out = subprocess.check_output(
+                        [
+                            "bash",
+                            "-c",
+                            fn
+                            + '\nout=$(systemd_execstart_lines "$1" && printf x); printf "%s" "${out%x}"',
+                            "bash",
+                            str(conf),
+                        ],
+                        text=True,
+                    )
+                    actual = out.splitlines() if out else []
+                    self.assertEqual(actual, expected)
+
+    @staticmethod
+    def _extract_install_functions(*names: str) -> str:
+        lines = (ROOT / "install/install.sh").read_text().splitlines()
+        blocks = []
+        for name in names:
+            start = next(i for i, line in enumerate(lines) if line.startswith(f"{name}()"))
+            if "{" in lines[start] and lines[start].rstrip().endswith("}"):
+                blocks.append(lines[start])
+            else:
+                end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+                blocks.append("\n".join(lines[start : end + 1]))
+        return "\n".join(blocks)
+
+    def test_systemd_dropin_dirs_matches_systemd_unit_hierarchy(self):
+        fn = self._extract_install_functions("systemd_dropin_dirs")
+        cases = [
+            (
+                "mq-exporter-qm1.service",
+                [
+                    "service.d",
+                    "mq-.service.d",
+                    "mq-exporter-.service.d",
+                    "mq-exporter-qm1.service.d",
+                ],
+            ),
+            (
+                "mq-exporter-my-qm-1.service",
+                [
+                    "service.d",
+                    "mq-.service.d",
+                    "mq-exporter-.service.d",
+                    "mq-exporter-my-.service.d",
+                    "mq-exporter-my-qm-.service.d",
+                    "mq-exporter-my-qm-1.service.d",
+                ],
+            ),
+            (
+                f"foo-bar{'@'}baz.service",
+                [
+                    "service.d",
+                    "foo-.service.d",
+                    f"foo-bar{'@'}.service.d",
+                    f"foo-bar{'@'}baz.service.d",
+                ],
+            ),
+            (
+                f"foo{'@'}bar.service",
+                ["service.d", f"foo{'@'}.service.d", f"foo{'@'}bar.service.d"],
+            ),
+            (
+                "foo@.service",
+                ["service.d", "foo@.service.d"],
+            ),
+        ]
+        for unit, expected in cases:
+            with self.subTest(unit=unit):
+                out = subprocess.check_output(
+                    ["bash", "-c", fn + '\nsystemd_dropin_dirs "$1"', "bash", unit],
+                    text=True,
+                )
+                self.assertEqual(out.splitlines(), expected)
+
+    def test_systemd_check_dropins_rejects_inherited_and_respects_masking(self):
+        fns = self._extract_install_functions(
+            "die",
+            "systemd_execstart_lines",
+            "systemd_dropin_dirs",
+            "systemd_check_dropins",
+        )
+
+        def run_check(root, unit="mq-exporter-qm1.service"):
+            return subprocess.run(
+                [
+                    "bash",
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    fns + '\nsystemd_check_dropins "$1" "$2"',
+                    "bash",
+                    unit,
+                    str(root),
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+        # Non-ExecStart drop-ins across all hierarchy levels are allowed.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (
+                "etc/systemd/system/service.d",
+                "run/systemd/system/mq-.service.d",
+                "usr/local/lib/systemd/system/mq-exporter-.service.d",
+                "usr/lib/systemd/system/mq-exporter-qm1.service.d",
+            ):
+                d = root / rel
+                d.mkdir(parents=True)
+                (d / "10-env.conf").write_text("[Service]\nEnvironment=FOO=bar\n")
+            res = run_check(root)
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+        # ExecStart overrides in any search directory or inherited drop-in level fail.
+        reject_paths = [
+            ("mq-exporter-qm1.service", "etc/systemd/system/service.d/override.conf"),
+            ("mq-exporter-qm1.service", "etc/systemd/system/mq-.service.d/override.conf"),
+            ("mq-exporter-qm1.service", "etc/systemd/system/mq-exporter-.service.d/override.conf"),
+            ("mq-exporter-qm1.service", "run/systemd/system/mq-exporter-.service.d/override.conf"),
+            (
+                "mq-exporter-qm1.service",
+                "usr/local/lib/systemd/system/mq-exporter-.service.d/override.conf",
+            ),
+            (
+                "mq-exporter-qm1.service",
+                "usr/lib/systemd/system/mq-exporter-.service.d/override.conf",
+            ),
+            ("mq-exporter-qm1.service", "lib/systemd/system/mq-exporter-.service.d/override.conf"),
+            (f"foo-bar{'@'}baz.service", "etc/systemd/system/foo-.service.d/override.conf"),
+            (f"foo-bar{'@'}baz.service", "etc/systemd/system/foo-bar@.service.d/override.conf"),
+        ]
+        for unit, rel_conf in reject_paths:
+            with self.subTest(unit=unit, rel_conf=rel_conf), tempfile.TemporaryDirectory() as tmp:
+                conf = Path(tmp) / rel_conf
+                conf.parent.mkdir(parents=True)
+                conf.write_text("[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n")
+                res = run_check(tmp, unit)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("ExecStart drop-in", res.stderr)
+                self.assertIn(str(conf), res.stderr)
+
+        # Masking with /dev/null or overriding the same relative drop-in shadows lower search dirs.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lower = root / "usr/lib/systemd/system/mq-exporter-.service.d/override.conf"
+            lower.parent.mkdir(parents=True)
+            lower.write_text("[Service]\nExecStart=/usr/bin/sleep 3600\n")
+            higher = root / "etc/systemd/system/mq-exporter-.service.d/override.conf"
+            higher.parent.mkdir(parents=True)
+            higher.symlink_to("/dev/null")
+            self.assertEqual(run_check(root).returncode, 0)
+
+            higher.unlink()
+            higher.write_text("[Service]\nMemoryMax=512M\n")
+            self.assertEqual(run_check(root).returncode, 0)
+
+            # A different drop-in filename in the lower search directory is not shadowed.
+            (lower.parent / "20-exec.conf").write_text("[Service]\nExecStart=/usr/bin/true\n")
+            res = run_check(root)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("ExecStart drop-in", res.stderr)
+
+        # Broken symlinks in inherited drop-in directories fail closed.
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "etc/systemd/system/mq-exporter-.service.d/broken.conf"
+            conf.parent.mkdir(parents=True)
+            conf.symlink_to("/nonexistent/target")
+            res = run_check(tmp)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("unit drop-in unreadable", res.stderr)
+
     def test_build_scripts_compile(self):
         for path in (ROOT / "build").glob("*.py"):
             compile(path.read_text(), str(path), "exec")

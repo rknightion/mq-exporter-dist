@@ -103,6 +103,7 @@ if [[ ${1:-} == --verify-archive ]]; then
 fi
 usage() {
   printf '%s\n' 'install.sh --version vX.Y.Z[-rc.N] --instance qm1 --qmgr QM1 --service-user mqmon' \
+    '  install.sh --uninstall --instance qm1 [--root /opt/mq-exporter] [--purge] [--dry-run]' \
     '  --instance is a local lowercase service label, not an MQ identifier (for example qm1)' \
     '  [--archive FILE --checksums FILE] [--mq-path /opt/mqm] [--root /opt/mq-exporter]' \
     '  [--port 9157] [--queues APP.*,!SYSTEM.*,!AMQ.*] [--channels *]' \
@@ -114,36 +115,331 @@ usage() {
     '  vX.Y.Z-N installs the upstream-native build; vX.Y.Z-custom-N the QDEPTHHI-enhanced build.' \
     '  Without --version, the newest published release of the chosen variant is downloaded.'
 }
+validate_path() {
+  local p=$1 option=$2 mq_owner_path=${3:-} ancestor perm
+  [[ $p == /* && $p != / && $p != *..* && $p =~ ^[a-zA-Z0-9/\ ._()-]+$ ]] || die "unsafe installation path ($option)"
+  case "$p" in /home/*|/root/*|/tmp/*|/var/tmp/*) die "path is hidden by service sandbox: $p";; esac
+  [[ $(realpath -m "$p") == "$p" ]] || die "noncanonical or symlinked path: $p"
+  ancestor=$p
+  while [[ $ancestor != / ]]; do
+    if [[ -e $ancestor ]]; then
+      trusted_directory_owner "$ancestor" "$(stat -c %u "$ancestor")" "$mq_owner_path" || die "installation ancestors must be root-owned (MQ runtime may be mqm-owned): $ancestor"
+      perm=$(stat -c %a "$ancestor"); (( (8#$perm & 0022) == 0 )) || die "installation ancestor is group/world writable: $ancestor"
+    fi
+    ancestor=$(dirname "$ancestor")
+  done
+}
+acquire_host_lock() {
+  local host_lock=/run/lock/mq-exporter.lock
+  [[ -d /run/lock && ! -L /run/lock ]] || mkdir -m 755 /run/lock
+  [[ ! -L $host_lock ]] || die 'host lock must not be a symlink'
+  if [[ ${MQ_EXPORTER_LOCK_FD:-} == 8 && -e /proc/self/fd/8 ]]; then
+    [[ $(stat -L -c %d:%i /proc/self/fd/8) == $(stat -c %d:%i "$host_lock") ]] || die 'inherited lock descriptor is not the host lock'
+  else
+    exec 8>"$host_lock"
+  fi
+  flock -n 8 || die 'another installer or updater is active'
+}
+systemd_execstart_lines() {
+  local file=$1 line trimmed logical='' in_cont=0 val
+  local exec_re='^ExecStart[[:space:]]*=(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    trimmed=${line#"${line%%[![:space:]]*}"}
+    if [[ -z $trimmed || $trimmed == \#* || $trimmed == \;* ]]; then
+      continue
+    fi
+    if ((in_cont)); then
+      logical+=" $trimmed"
+    else
+      logical=$trimmed
+    fi
+    if [[ $line == *\\ ]]; then
+      logical=${logical%\\}
+      in_cont=1
+      continue
+    fi
+    in_cont=0
+    if [[ $logical =~ $exec_re ]]; then
+      val=${BASH_REMATCH[1]}
+      val=${val#"${val%%[![:space:]]*}"}
+      val=${val%"${val##*[![:space:]]}"}
+      printf '%s\n' "$val"
+    fi
+    logical=''
+  done < "$file"
+  if ((in_cont)) && [[ $logical =~ $exec_re ]]; then
+    val=${BASH_REMATCH[1]}
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val%"${val##*[![:space:]]}"}
+    printf '%s\n' "$val"
+  fi
+}
+systemd_dropin_dirs() {
+  local unit=$1 type stem base rest part prefix='' dir seen=$'\n'
+  local -a dirs=()
+  [[ $unit == *.* ]] || return 1
+  type=${unit##*.}
+  stem=${unit%.*}
+  dirs+=("$type.d")
+  seen+=$type.d$'\n'
+  if [[ $stem == *@* ]]; then
+    base=${stem%%@*}
+  else
+    base=$stem
+  fi
+  rest=$base
+  while [[ $rest == *-* ]]; do
+    part=${rest%%-*}
+    prefix+=$part-
+    rest=${rest#*-}
+    dir=$prefix.$type.d
+    if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+      dirs+=("$dir")
+      seen+=$dir$'\n'
+    fi
+  done
+  if [[ $stem == *@* && $stem != "$base@" ]]; then
+    dir=$base@.$type.d
+    if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+      dirs+=("$dir")
+      seen+=$dir$'\n'
+    fi
+  fi
+  dir=$unit.d
+  if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+    dirs+=("$dir")
+  fi
+  printf '%s\n' "${dirs[@]}"
+}
+systemd_check_dropins() {
+  local unit=$1 root_prefix=${2:-}
+  local had_nullglob=0 search_dir rel_dirs_out rel_dir conf dropin_exec key seen=$'\n'
+  local -a rel_dirs=()
+  root_prefix=${root_prefix%/}
+  rel_dirs_out=$(systemd_dropin_dirs "$unit") || return 1
+  while IFS= read -r rel_dir; do
+    [[ -n $rel_dir ]] && rel_dirs+=("$rel_dir")
+  done <<< "$rel_dirs_out"
+  shopt -q nullglob && had_nullglob=1
+  shopt -s nullglob
+  for search_dir in \
+    "$root_prefix/etc/systemd/system" \
+    "$root_prefix/run/systemd/system" \
+    "$root_prefix/usr/local/lib/systemd/system" \
+    "$root_prefix/usr/lib/systemd/system" \
+    "$root_prefix/lib/systemd/system"; do
+    for rel_dir in "${rel_dirs[@]}"; do
+      for conf in "$search_dir/$rel_dir"/*.conf; do
+        key=$rel_dir/${conf##*/}
+        if [[ $seen == *$'\n'"$key"$'\n'* ]]; then
+          continue
+        fi
+        seen+=$key$'\n'
+        if [[ -L $conf && $(realpath "$conf" 2>/dev/null || true) == /dev/null ]]; then
+          continue
+        fi
+        if [[ ! -f $conf || ! -r $conf ]]; then
+          ((had_nullglob)) || shopt -u nullglob
+          die "unit drop-in unreadable: $conf"
+        fi
+        dropin_exec=$(systemd_execstart_lines "$conf" && printf x)
+        if [[ $dropin_exec != x ]]; then
+          ((had_nullglob)) || shopt -u nullglob
+          die "unit has an ExecStart drop-in; not managed solely by this installer: $conf"
+        fi
+      done
+    done
+  done
+  ((had_nullglob)) || shopt -u nullglob
+}
+uninstall_instance() {
+  local dest unit unit_path perm dir unit_exec exec_count=0 exec_line=''
+  local exec_pattern='^"([^"]+)/(mq_prometheus|mq_prometheus_custom|mq_otel)" -f "([^"]+)/config\.json"$'
+  local -a id_fields=() remove_files=() preserve_files=() unexpected_files=()
+  local host_lock=/run/lock/mq-exporter.lock has_unit=0 f base dropin_dir=''
+  [[ -n $instance ]] || die '--instance required with --uninstall'
+  [[ $instance =~ ^[a-z][a-z0-9-]{0,39}$ ]] || die 'instance must be a local lowercase service label, not an MQ identifier; use --instance qm1 (letters, digits and hyphens; maximum 40 characters)'
+  [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'Linux x86-64 required'
+  ((EUID==0)) || die 'run uninstallation as root'
+  command -v systemctl >/dev/null || die 'systemd required'
+  command -v flock >/dev/null || die 'flock required'
+  validate_path "$root" --root
+  dest=$root/$instance
+  unit=mq-exporter-$instance.service
+  unit_path=/etc/systemd/system/$unit
+  [[ $(realpath -m "$dest") == "$dest" ]] || die "symlinked instance directory: $dest"
+  [[ ! -L $dest ]] || die "symlinked instance directory: $dest"
+  if [[ -e $dest ]]; then
+    [[ -d $dest && $(stat -c %u "$dest") == 0 ]] || die "instance directory must be root-owned: $dest"
+    perm=$(stat -c %a "$dest"); (( (8#$perm & 0022) == 0 )) || die "instance directory must not be group/world writable: $dest"
+  fi
+  if ((dry_run)); then
+    if [[ -e $host_lock ]]; then
+      [[ ! -L $host_lock ]] || die 'host lock must not be a symlink'
+      exec 8<"$host_lock"
+      flock -n 8 || die 'another installer or updater is active'
+    fi
+    if [[ -e $root/.install.lock ]]; then
+      [[ ! -L $root/.install.lock ]] || die 'install lock must not be a symlink'
+      exec 9<"$root/.install.lock"
+      flock -n 9 || die 'another installer is active'
+    fi
+  else
+    acquire_host_lock
+    if [[ -d $root ]]; then
+      [[ ! -L $root/.install.lock ]] || die 'install lock must not be a symlink'
+      exec 9>"$root/.install.lock"
+      flock -n 9 || die 'another installer is active'
+    fi
+  fi
+  for dir in /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+    if [[ -e $dir/$unit || -L $dir/$unit ]]; then
+      die "unit exists outside installer directory: $dir/$unit"
+    fi
+  done
+  if [[ -e $unit_path || -L $unit_path ]]; then
+    has_unit=1
+    [[ -f $unit_path && ! -L $unit_path && $(stat -c %u "$unit_path") == 0 ]] || die "unit file rejected: $unit_path"
+    perm=$(stat -c %a "$unit_path"); (( (8#$perm & 0022) == 0 )) || die "unit file is group/world writable: $unit_path"
+    [[ $(realpath -m "$unit_path") == "$unit_path" ]] || die "noncanonical unit path: $unit_path"
+    [[ -e $dest/identity ]] || die "unit exists outside this installer: $unit_path"
+    unit_exec=$(systemd_execstart_lines "$unit_path" && printf x)
+    unit_exec=${unit_exec%x}
+    if [[ -n $unit_exec ]]; then
+      unit_exec=${unit_exec%$'\n'}
+      if [[ $unit_exec == *$'\n'* ]]; then
+        die "unit does not have exactly one ExecStart: $unit_path"
+      fi
+      exec_line=$unit_exec
+      exec_count=1
+    fi
+    ((exec_count == 1)) || die "unit does not have exactly one ExecStart: $unit_path"
+    if [[ ! $exec_line =~ $exec_pattern ]] ||
+       [[ ${BASH_REMATCH[1]} != "$dest" || ${BASH_REMATCH[3]} != "$dest" ]]; then
+      die "unit is not managed for instance directory $dest: $unit_path"
+    fi
+    systemd_check_dropins "$unit"
+  elif [[ ! -e $dest/identity && ! -L $dest/identity ]]; then
+    die "instance $instance is not managed or not installed under $root"
+  fi
+  [[ -f $dest/identity && ! -L $dest/identity && $(stat -c %u "$dest/identity") == 0 ]] || die "identity record rejected: $dest/identity"
+  perm=$(stat -c %a "$dest/identity"); (( (8#$perm & 0022) == 0 )) || die "identity record is group/world writable: $dest/identity"
+  mapfile -t id_fields < "$dest/identity"
+  ((${#id_fields[@]} >= 8)) || die "identity record incomplete: $dest/identity"
+  for base in mq_prometheus mq_prometheus_custom mq_otel mq-config-check mq-dist identity port variant release; do
+    f=$dest/$base
+    if [[ -e $f || -L $f ]]; then
+      [[ -f $f && ! -L $f ]] || die "expected regular file: $f"
+      remove_files+=("$f")
+    fi
+  done
+  shopt -s nullglob
+  for f in "$dest/config.json" "$dest"/*.bak-*; do
+    [[ -e $f || -L $f ]] || continue
+    [[ -f $f && ! -L $f ]] || die "expected regular file: $f"
+    if ((purge)); then remove_files+=("$f"); else preserve_files+=("$f"); fi
+  done
+  if ((purge)) && [[ -d $dest ]]; then
+    for f in "$dest"/* "$dest"/.[!.]* "$dest"/..?*; do
+      [[ -e $f || -L $f ]] || continue
+      base=${f##*/}
+      case "$base" in
+        mq_prometheus|mq_prometheus_custom|mq_otel|mq-config-check|mq-dist|identity|port|variant|release|config.json|*.bak-*) ;;
+        *) unexpected_files+=("$f");;
+      esac
+    done
+  fi
+  shopt -u nullglob
+  if [[ -d /etc/systemd/system/$unit.d ]]; then dropin_dir=/etc/systemd/system/$unit.d; fi
+  if ((dry_run)); then
+    if ((has_unit)); then printf 'Would stop, disable and remove unit: %s\n' "$unit_path"; fi
+    for f in "${remove_files[@]}"; do printf 'Would remove: %s\n' "$f"; done
+    for f in "${preserve_files[@]}"; do printf 'Would preserve: %s\n' "$f"; done
+    if ((purge)) && [[ -d $dest ]]; then
+      if ((${#unexpected_files[@]} == 0)); then printf 'Would remove empty directory: %s\n' "$dest"
+      else printf 'Would preserve non-empty directory (unexpected files remain): %s\n' "$dest"; fi
+    fi
+    if [[ -n $dropin_dir ]]; then printf 'Note: unit drop-in directory preserved: %s\n' "$dropin_dir"; fi
+    printf 'Dry run: no changes made.\n'
+    return 0
+  fi
+  if ((has_unit)); then
+    systemctl stop "$unit"
+    systemctl disable "$unit" >/dev/null 2>&1 || true
+    rm -f -- "$unit_path"
+    systemctl daemon-reload
+    systemctl reset-failed "$unit" 2>/dev/null || true
+  fi
+  for f in "${remove_files[@]}"; do rm -f -- "$f"; done
+  if ((purge)) && [[ -d $dest ]]; then
+    if ! rmdir -- "$dest" 2>/dev/null; then
+      printf 'Preserved non-empty directory (unexpected files remain): %s\n' "$dest"
+    fi
+  fi
+  if [[ -n $dropin_dir ]]; then printf 'Note: unit drop-in directory preserved: %s\n' "$dropin_dir"; fi
+  if ((purge)); then
+    printf 'Uninstalled and purged instance %s.\n' "$instance"
+  else
+    printf 'Uninstalled instance %s (configuration preserved in %s).\n' "$instance" "$dest"
+  fi
+}
 version='' instance='' qmgr='' account='' archive='' checksums='' mq=/opt/mqm root=/opt/mq-exporter
 port=9157 queues='APP.*,!SYSTEM.*,!AMQ.*' channels='*' mode=bindings channel='' conn='' ccdt='' user='' password=''
 replace=0 repoint=0 start=1 list=0
 endpoint='' insecure=0 variant='' change_variant=0 allow_downgrade=0 preflight_only=0
+uninstall=0 purge=0 dry_run=0 install_only_flags=()
 while (($#)); do
   case "$1" in
     --help|-h) usage; exit 0;;
-    --replace-config) replace=1; shift; continue;;
-    --repoint) repoint=1; shift; continue;;
-    --no-start) start=0; shift; continue;;
-    --list-qmgrs) list=1; shift; continue;;
-    --otlp-insecure) insecure=1; shift; continue;;
-    --change-variant) change_variant=1; shift; continue;;
-    --allow-downgrade) allow_downgrade=1; shift; continue;;
-    --preflight-only) preflight_only=1; shift; continue;;
+    --uninstall) uninstall=1; shift; continue;;
+    --purge) purge=1; shift; continue;;
+    --dry-run) dry_run=1; shift; continue;;
+    --replace-config) replace=1; install_only_flags+=("$1"); shift; continue;;
+    --repoint) repoint=1; install_only_flags+=("$1"); shift; continue;;
+    --no-start) start=0; install_only_flags+=("$1"); shift; continue;;
+    --list-qmgrs) list=1; install_only_flags+=("$1"); shift; continue;;
+    --otlp-insecure) insecure=1; install_only_flags+=("$1"); shift; continue;;
+    --change-variant) change_variant=1; install_only_flags+=("$1"); shift; continue;;
+    --allow-downgrade) allow_downgrade=1; install_only_flags+=("$1"); shift; continue;;
+    --preflight-only) preflight_only=1; install_only_flags+=("$1"); shift; continue;;
     --custom|--native)
       [[ -z $variant || $variant == "${1#--}" ]] || die 'choose one of --custom and --native'
-      variant=${1#--}; shift; continue;;
+      variant=${1#--}; install_only_flags+=("$1"); shift; continue;;
   esac
   (($# >= 2)) || die 'option requires a value'
   case "$1" in
-    --version) version=$2;; --instance) instance=$2;; --qmgr) qmgr=$2;; --service-user) account=$2;;
-    --archive) archive=$2;; --checksums) checksums=$2;; --mq-path) mq=$2;; --root) root=$2;;
-    --port) port=$2;; --queues) queues=$2;; --channels) channels=$2;; --mode) mode=$2;;
-    --exporter) exporter=$2;; --otlp-endpoint) endpoint=$2;; --variant) [[ -z $variant || $variant == "$2" ]] || die 'conflicting variant options'; variant=$2;;
-    --channel) channel=$2;; --conn-name) conn=$2;; --ccdt) ccdt=$2;; --user) user=$2;; --password-file) password=$2;;
+    --version) version=$2; install_only_flags+=("$1");;
+    --instance) instance=$2;;
+    --qmgr) qmgr=$2; install_only_flags+=("$1");;
+    --service-user) account=$2; install_only_flags+=("$1");;
+    --archive) archive=$2; install_only_flags+=("$1");;
+    --checksums) checksums=$2; install_only_flags+=("$1");;
+    --mq-path) mq=$2; install_only_flags+=("$1");;
+    --root) root=$2;;
+    --port) port=$2; install_only_flags+=("$1");;
+    --queues) queues=$2; install_only_flags+=("$1");;
+    --channels) channels=$2; install_only_flags+=("$1");;
+    --mode) mode=$2; install_only_flags+=("$1");;
+    --exporter) exporter=$2; install_only_flags+=("$1");;
+    --otlp-endpoint) endpoint=$2; install_only_flags+=("$1");;
+    --variant) [[ -z $variant || $variant == "$2" ]] || die 'conflicting variant options'; variant=$2; install_only_flags+=("$1");;
+    --channel) channel=$2; install_only_flags+=("$1");;
+    --conn-name) conn=$2; install_only_flags+=("$1");;
+    --ccdt) ccdt=$2; install_only_flags+=("$1");;
+    --user) user=$2; install_only_flags+=("$1");;
+    --password-file) password=$2; install_only_flags+=("$1");;
     *) die 'unknown option';;
   esac
   shift 2
 done
+if ((uninstall)); then
+  ((${#install_only_flags[@]} == 0)) || die "options cannot be used with --uninstall: ${install_only_flags[*]}"
+  uninstall_instance
+  exit 0
+fi
+((!purge)) || die '--purge requires --uninstall'
+((!dry_run)) || die '--dry-run requires --uninstall'
 if ((list)); then exec "$mq/bin/dspmq" -o installation; fi
 if [[ -z $version ]]; then
   [[ -z $archive ]] || die 'offline installation requires an explicit --version'
@@ -177,23 +473,8 @@ if selinux_active; then
   command -v restorecon >/dev/null || die 'SELinux requires restorecon (policycoreutils)'
 fi
 [[ $(id -u "$account") != 0 ]] || die 'service account must not be root'
-for path_role in root mq; do
-  p=${!path_role} option=--root
-  [[ $path_role != mq ]] || option=--mq-path
-  [[ $p == /* && $p != / && $p != *..* && $p =~ ^[a-zA-Z0-9/\ ._()-]+$ ]] || die "unsafe installation path ($option)"
-  case "$p" in /home/*|/root/*|/tmp/*|/var/tmp/*) die "path is hidden by service sandbox: $p";; esac
-  [[ $(realpath -m "$p") == "$p" ]] || die "noncanonical or symlinked path: $p"
-  ancestor=$p
-  mq_owner_path=''
-  [[ $path_role != mq ]] || mq_owner_path=$mq
-  while [[ $ancestor != / ]]; do
-    if [[ -e $ancestor ]]; then
-      trusted_directory_owner "$ancestor" "$(stat -c %u "$ancestor")" "$mq_owner_path" || die "installation ancestors must be root-owned (MQ runtime may be mqm-owned): $ancestor"
-      perm=$(stat -c %a "$ancestor"); (( (8#$perm & 0022) == 0 )) || die "installation ancestor is group/world writable: $ancestor"
-    fi
-    ancestor=$(dirname "$ancestor")
-  done
-done
+validate_path "$root" --root
+validate_path "$mq" --mq-path "$mq"
 [[ -r $mq/lib64/libmqm_r.so ]] || die "existing 64-bit MQ runtime missing: $mq/lib64/libmqm_r.so"
 mqversion=$(env LD_LIBRARY_PATH="$mq/lib64:/usr/lib64:/lib64" "$mq/bin/dspmqver" -f 2 2>/dev/null) || die "MQ runtime version unavailable: $mq/bin/dspmqver"
 mqversion=$(awk '$1=="Version:" {print $2}' <<< "$mqversion")
@@ -335,15 +616,7 @@ if ((preflight_only)); then
 fi
 # One host-wide lock covers installers and the multi-instance updater. An updater
 # passes its locked descriptor as fd 8; flock on a shared description succeeds.
-host_lock=/run/lock/mq-exporter.lock
-[[ -d /run/lock && ! -L /run/lock ]] || mkdir -m 755 /run/lock
-[[ ! -L $host_lock ]] || die 'host lock must not be a symlink'
-if [[ ${MQ_EXPORTER_LOCK_FD:-} == 8 && -e /proc/self/fd/8 ]]; then
-  [[ $(stat -L -c %d:%i /proc/self/fd/8) == $(stat -c %d:%i "$host_lock") ]] || die 'inherited lock descriptor is not the host lock'
-else
-  exec 8>"$host_lock"
-fi
-flock -n 8 || die 'another installer or updater is active'
+acquire_host_lock
 mkdir -p "$dest"
 chmod 755 "$root" "$dest"
 exec 9>"$root/.install.lock"

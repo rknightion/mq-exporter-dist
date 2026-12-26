@@ -59,9 +59,14 @@ instance JSON, account credentials or unit drop-ins. It does not automatically
 start, enable or restart instances during installation or upgrades.
 
 Do not point the Bash installer at RPM-owned directories. Migration from an
-archive installation is explicit: preserve its configuration, prepare a separate
-RPM instance, then stop the old instance before starting the replacement on the
-same port. Do not run two collectors accidentally against the same instance.
+archive installation is explicit: copy its `config.json` to `/etc/mq-prometheus/`
+(or `/etc/mq-otel/`), retire the archive instance with
+`sudo bash install.sh --uninstall --instance <name>` (which preserves the
+original configuration, frees the port and leaves RPM units untouched), then
+enable and start the new RPM instance. See
+[Remove one archive instance](linux.md#remove-one-archive-instance) for
+`--dry-run`, `--root` and `--purge` options. Do not run two collectors
+accidentally against the same instance.
 
 ## Configure an instance
 

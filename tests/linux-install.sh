@@ -93,4 +93,74 @@ if grep -Fq '/opt/mqm/lib64/libmq_installer_fixture.so' /tmp/expected-failure.lo
 fi
 [[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
 bash "$installer" "${args[@]}" --root '/opt/mq exporter' --instance qm3 --qmgr QM3 --port 9159
+
+# Reject unmanaged, RPM-conflict, and ExecStart-overridden units without changes.
+cat > /etc/systemd/system/mq-exporter-unmanaged.service <<'EOF'
+[Service]
+ExecStart=/usr/libexec/mq-prometheus/mq_prometheus -f /etc/mq-prometheus/qm1.json
+EOF
+expect_failure bash "$installer" --uninstall --instance unmanaged
+[[ -f /etc/systemd/system/mq-exporter-unmanaged.service ]]
+rm -f /etc/systemd/system/mq-exporter-unmanaged.service
+
+mkdir -p /usr/lib/systemd/system
+: > /usr/lib/systemd/system/mq-exporter-rpmconflict.service
+expect_failure bash "$installer" --uninstall --instance rpmconflict
+[[ -e /usr/lib/systemd/system/mq-exporter-rpmconflict.service ]]
+rm -f /usr/lib/systemd/system/mq-exporter-rpmconflict.service
+
+mkdir -p /etc/systemd/system/mq-exporter-qm2.service.d
+printf '[Service]\nExecStart=/usr/bin/true\n' > /etc/systemd/system/mq-exporter-qm2.service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+printf '[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n' > /etc/systemd/system/mq-exporter-qm2.service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+rm -rf /etc/systemd/system/mq-exporter-qm2.service.d
+
+mkdir -p /etc/systemd/system/mq-exporter-.service.d
+printf '[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n' > /etc/systemd/system/mq-exporter-.service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+rm -rf /etc/systemd/system/mq-exporter-.service.d
+
+mkdir -p /etc/systemd/system/service.d
+printf '[Service]\nExecStart=/usr/bin/sleep 3600\n' > /etc/systemd/system/service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+rm -rf /etc/systemd/system/service.d
+
+# Dry-run previews removals and preserves everything on disk.
+bash "$installer" --uninstall --instance qm1 --dry-run > /tmp/uninstall-dry-run.log
+grep -Fq 'Dry run: no changes made.' /tmp/uninstall-dry-run.log
+grep -Fq 'Would stop, disable and remove unit: /etc/systemd/system/mq-exporter-qm1.service' /tmp/uninstall-dry-run.log
+grep -Fq 'Would preserve: /opt/mq-exporter/qm1/config.json' /tmp/uninstall-dry-run.log
+[[ -f /etc/systemd/system/mq-exporter-qm1.service && -f /opt/mq-exporter/qm1/identity && -f /opt/mq-exporter/qm1/port ]]
+[[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
+
+# Default uninstall removes unit/binaries/state, keeps config, and frees the port.
+bash "$installer" --uninstall --instance qm2
+[[ ! -e /etc/systemd/system/mq-exporter-qm2.service ]]
+[[ ! -e /opt/mq-exporter/qm2/identity && ! -e /opt/mq-exporter/qm2/port && ! -e /opt/mq-exporter/qm2/variant && ! -e /opt/mq-exporter/qm2/release ]]
+[[ ! -e "/opt/mq-exporter/qm2/$binary" && ! -e /opt/mq-exporter/qm2/mq-dist && ! -e /opt/mq-exporter/qm2/mq-config-check ]]
+[[ -f /opt/mq-exporter/qm2/config.json ]]
+bash "$installer" "${args[@]}" --instance qm4 --qmgr QM4 --port 9158
+
+# Purge removes config, backups, and the empty instance directory.
+bash "$installer" --uninstall --instance qm4 --purge
+[[ ! -e /etc/systemd/system/mq-exporter-qm4.service && ! -e /opt/mq-exporter/qm4 ]]
+
+# Uninstall must succeed even when the IBM MQ runtime is already absent.
+mv /opt/mqm /opt/mqm.removed
+bash "$installer" --uninstall --instance qm1
+[[ ! -e /etc/systemd/system/mq-exporter-qm1.service && ! -e /opt/mq-exporter/qm1/port && ! -e /opt/mq-exporter/qm1/identity ]]
+[[ -f /opt/mq-exporter/qm1/config.json ]]
+compgen -G "/opt/mq-exporter/qm1/$binary.bak-*" >/dev/null
+bash "$installer" --uninstall --root '/opt/mq exporter' --instance qm3 --purge
+[[ ! -e '/opt/mq exporter/qm3' ]]
+mv /opt/mqm.removed /opt/mqm
 printf 'Linux installer integration: PASS; service commands mocked, no live MQ\n'
