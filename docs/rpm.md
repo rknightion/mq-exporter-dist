@@ -30,6 +30,20 @@ sudo dnf install ./mq-prometheus-6.0.0-6.0.0.mqdist.x86_64.rpm
 Use the `mq-otel` filename instead to install only the OpenTelemetry exporter.
 Neither RPM installs or changes Prometheus, Alloy or an OTLP receiver.
 
+The Signed RPM candidate workflow attests the verified RPMs, checksum list and
+its detached signature. The attestation identifies the signing workflow, not the
+upstream build. It does not replace the RPM and checksum signature checks above.
+To check provenance, run this from the extracted `signed-rpm-candidate` artifact:
+
+```bash
+gh attestation verify SHA256SUMS \
+  --repo rknightion/mq-exporter-dist \
+  --signer-workflow rknightion/mq-exporter-dist/.github/workflows/rpm-release.yml \
+  --source-ref refs/heads/main
+```
+
+Repeat with `SHA256SUMS.asc` and each RPM filename.
+
 ## Versions and ownership
 
 RPM `Version` follows IBM's upstream tag. `Release` identifies this distribution:
