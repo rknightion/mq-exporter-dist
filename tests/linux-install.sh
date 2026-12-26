@@ -118,6 +118,22 @@ expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
 [[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
 rm -rf /etc/systemd/system/mq-exporter-qm2.service.d
 
+mkdir -p /etc/systemd/system/mq-exporter-.service.d
+printf '[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n' > /etc/systemd/system/mq-exporter-.service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+rm -rf /etc/systemd/system/mq-exporter-.service.d
+
+mkdir -p /etc/systemd/system/service.d
+printf '[Service]\nExecStart=/usr/bin/sleep 3600\n' > /etc/systemd/system/service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+rm -rf /etc/systemd/system/service.d
+
 # Dry-run previews removals and preserves everything on disk.
 bash "$installer" --uninstall --instance qm1 --dry-run > /tmp/uninstall-dry-run.log
 grep -Fq 'Dry run: no changes made.' /tmp/uninstall-dry-run.log

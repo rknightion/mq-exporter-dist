@@ -175,8 +175,86 @@ systemd_execstart_lines() {
     printf '%s\n' "$val"
   fi
 }
+systemd_dropin_dirs() {
+  local unit=$1 type stem base rest part prefix='' dir seen=$'\n'
+  local -a dirs=()
+  [[ $unit == *.* ]] || return 1
+  type=${unit##*.}
+  stem=${unit%.*}
+  dirs+=("$type.d")
+  seen+=$type.d$'\n'
+  if [[ $stem == *@* ]]; then
+    base=${stem%%@*}
+  else
+    base=$stem
+  fi
+  rest=$base
+  while [[ $rest == *-* ]]; do
+    part=${rest%%-*}
+    prefix+=$part-
+    rest=${rest#*-}
+    dir=$prefix.$type.d
+    if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+      dirs+=("$dir")
+      seen+=$dir$'\n'
+    fi
+  done
+  if [[ $stem == *@* && $stem != "$base@" ]]; then
+    dir=$base@.$type.d
+    if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+      dirs+=("$dir")
+      seen+=$dir$'\n'
+    fi
+  fi
+  dir=$unit.d
+  if [[ $seen != *$'\n'"$dir"$'\n'* ]]; then
+    dirs+=("$dir")
+  fi
+  printf '%s\n' "${dirs[@]}"
+}
+systemd_check_dropins() {
+  local unit=$1 root_prefix=${2:-}
+  local had_nullglob=0 search_dir rel_dirs_out rel_dir conf dropin_exec key seen=$'\n'
+  local -a rel_dirs=()
+  root_prefix=${root_prefix%/}
+  rel_dirs_out=$(systemd_dropin_dirs "$unit") || return 1
+  while IFS= read -r rel_dir; do
+    [[ -n $rel_dir ]] && rel_dirs+=("$rel_dir")
+  done <<< "$rel_dirs_out"
+  shopt -q nullglob && had_nullglob=1
+  shopt -s nullglob
+  for search_dir in \
+    "$root_prefix/etc/systemd/system" \
+    "$root_prefix/run/systemd/system" \
+    "$root_prefix/usr/local/lib/systemd/system" \
+    "$root_prefix/usr/lib/systemd/system" \
+    "$root_prefix/lib/systemd/system"; do
+    for rel_dir in "${rel_dirs[@]}"; do
+      for conf in "$search_dir/$rel_dir"/*.conf; do
+        key=$rel_dir/${conf##*/}
+        if [[ $seen == *$'\n'"$key"$'\n'* ]]; then
+          continue
+        fi
+        seen+=$key$'\n'
+        if [[ -L $conf && $(realpath "$conf" 2>/dev/null || true) == /dev/null ]]; then
+          continue
+        fi
+        if [[ ! -f $conf || ! -r $conf ]]; then
+          ((had_nullglob)) || shopt -u nullglob
+          die "unit drop-in unreadable: $conf"
+        fi
+        dropin_exec=$(systemd_execstart_lines "$conf" && printf x)
+        if [[ $dropin_exec != x ]]; then
+          ((had_nullglob)) || shopt -u nullglob
+          die "unit has an ExecStart drop-in; not managed solely by this installer: $conf"
+        fi
+      done
+    done
+  done
+  ((had_nullglob)) || shopt -u nullglob
+}
 uninstall_instance() {
-  local dest unit unit_path perm dir conf unit_exec dropin_exec exec_count=0 exec_line=''
+  local dest unit unit_path perm dir unit_exec exec_count=0 exec_line=''
   local exec_pattern='^"([^"]+)/(mq_prometheus|mq_prometheus_custom|mq_otel)" -f "([^"]+)/config\.json"$'
   local -a id_fields=() remove_files=() preserve_files=() unexpected_files=()
   local host_lock=/run/lock/mq-exporter.lock has_unit=0 f base dropin_dir=''
@@ -215,7 +293,7 @@ uninstall_instance() {
       flock -n 9 || die 'another installer is active'
     fi
   fi
-  for dir in /run/systemd/system /usr/lib/systemd/system; do
+  for dir in /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
     if [[ -e $dir/$unit || -L $dir/$unit ]]; then
       die "unit exists outside installer directory: $dir/$unit"
     fi
@@ -241,24 +319,7 @@ uninstall_instance() {
        [[ ${BASH_REMATCH[1]} != "$dest" || ${BASH_REMATCH[3]} != "$dest" ]]; then
       die "unit is not managed for instance directory $dest: $unit_path"
     fi
-    shopt -s nullglob
-    for dir in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system; do
-      for conf in "$dir/$unit.d"/*.conf; do
-        if [[ -L $conf && $(realpath -m "$conf") == /dev/null ]]; then
-          continue
-        fi
-        if [[ ! -f $conf || ! -r $conf ]]; then
-          shopt -u nullglob
-          die "unit drop-in unreadable: $conf"
-        fi
-        dropin_exec=$(systemd_execstart_lines "$conf" && printf x)
-        if [[ $dropin_exec != x ]]; then
-          shopt -u nullglob
-          die "unit has an ExecStart drop-in; not managed solely by this installer: $conf"
-        fi
-      done
-    done
-    shopt -u nullglob
+    systemd_check_dropins "$unit"
   elif [[ ! -e $dest/identity && ! -L $dest/identity ]]; then
     die "instance $instance is not managed or not installed under $root"
   fi
