@@ -180,7 +180,13 @@ prepare() {
   payload[$kind]=$dir
 }
 
-if [[ -n $native_version ]]; then prepare prometheus; tool_kind=prometheus; else prepare custom; tool_kind=custom; fi
+tool_kind=custom
+if [[ -n $native_version ]]; then
+  tool_kind=prometheus
+  # Both native archives carry the inventory tool. Prefer either local archive to a download.
+  if [[ -z ${archive_arg[prometheus]:-} && -n ${archive_arg[otel]:-} ]]; then tool_kind=otel; fi
+fi
+prepare "$tool_kind"
 tool=${payload[$tool_kind]}/payload/mq-dist
 inventory_args=(--known-releases "${payload[$tool_kind]}/payload/known-releases.json")
 for r in "${roots[@]}"; do inventory_args+=(--root "$r"); done
