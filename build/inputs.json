@@ -8,7 +8,7 @@
   "mq_linux_sha256": "3642ea4adf06e5aeb8744fd947b524fe071ef62305efc312b911092866c8655f",
   "mq_windows_sha256": "e1e7dcf2ae1b566b816953864ec140d2ff87ad2da32bbbd73ae58dadfdfed419",
   "mq_digest_source": "SHA-256 calculated from IBM HTTPS downloads; verification recorded in build/publisher-verification.json",
-  "linux_image": "registry.access.redhat.com/ubi8/ubi@sha256:c0fd81a16789aceea2f12b6644ac0f1a743ba4632414211ed76ef10adf196452",
+  "linux_image": "registry.access.redhat.com/ubi8/ubi@sha256:2d70a0edfe6409f7b23376dd4444a2545e64ea26494eff14db00548f238ec026",
   "linux_validation_image": "registry.access.redhat.com/ubi9/ubi@sha256:81c4fc967bbc29b1c6982087275370eae7871cbe39a81c25b7d310723f62c68c",
   "windows_toolchain_url": "https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-14.0.0-ucrt-r1/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r1.zip",
   "windows_toolchain_sha256": "c1f52294597c0b73786b2a78eb5d176d89226d2f21875eab75e783a8b1cefcc4",
