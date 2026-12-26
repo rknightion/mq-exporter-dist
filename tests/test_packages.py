@@ -10,10 +10,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "build"))
+import revise_archive
+
 import build
 
 # The 11-member Linux layout: the 9 payload/installer files every Linux
@@ -47,6 +50,15 @@ def _synthetic_root(tmp):
     for name in ("mq_prometheus", "mq_otel", "mq_prometheus_custom", "mq-dist", "mq-config-check"):
         (output / name).write_bytes(b"synthetic binary")
     return root, source, output
+
+
+def _windows_inputs(root, output):
+    for name in ("mq_prometheus", "mq-dist", "mq-config-check", "mq-service"):
+        (output / (name + ".exe")).write_bytes(b"synthetic binary")
+    (root / "cc").mkdir()
+    (root / "cc/COPYING.txt").write_text("synthetic toolchain license")
+    (root / "service/vendor").mkdir(parents=True)
+    (root / "service/vendor/modules.txt").write_text("")
 
 
 class Packages(unittest.TestCase):
@@ -103,17 +115,7 @@ class Packages(unittest.TestCase):
     def test_windows_archive_does_not_gain_update_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, source, output = _synthetic_root(tmp)
-            for name in (
-                "mq_prometheus.exe",
-                "mq-dist.exe",
-                "mq-config-check.exe",
-                "mq-service.exe",
-            ):
-                (output / name).write_bytes(b"synthetic binary")
-            (root / "cc/COPYING.txt").parent.mkdir(parents=True)
-            (root / "cc/COPYING.txt").write_text("synthetic toolchain license")
-            (root / "service/vendor").mkdir(parents=True)
-            (root / "service/vendor/modules.txt").write_text("")
+            _windows_inputs(root, output)
             with patch.object(build, "ROOT", root):
                 archive = build.package(
                     source, output, "v0.1.0-rc.9", "windows-amd64", "a" * 40, {}, "prometheus"
@@ -122,6 +124,86 @@ class Packages(unittest.TestCase):
                 names = payload.namelist()
                 self.assertNotIn("update.sh", names)
                 self.assertNotIn("known-releases.json", names)
+
+    def test_revision_and_build_write_identical_archives_for_identical_payloads(self):
+        source_version, version = "v0.1.0-rc.8", "v0.1.0-rc.9"
+        commit = "a" * 40
+        for platform, exporter in (("linux-amd64", "otel"), ("windows-amd64", "prometheus")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as tmp:
+                root, source, output = _synthetic_root(tmp)
+                installer = root / "install/install.sh"
+                current_installer = installer.read_bytes()
+                if platform == "linux-amd64":
+                    installer.write_bytes(b"#!/bin/sh\n# Previous installer\n")
+                else:
+                    _windows_inputs(root, output)
+                with patch.object(build, "ROOT", root):
+                    original = build.package(
+                        source, output, source_version, platform, commit, {}, exporter
+                    )
+                    original_bytes = original.read_bytes()
+                    checksum = hashlib.sha256(original_bytes).hexdigest()
+                    installer.write_bytes(current_installer)
+
+                    # Give the fresh build the same provenance that a revision adds.
+                    # Both entry points still assemble and write the actual payload.
+                    def dumps(obj, checksum=checksum, **kwargs):
+                        if "distribution_version" in obj:
+                            obj = {
+                                **obj,
+                                "repackaged_from": {
+                                    "release": source_version,
+                                    "archive_sha256": checksum,
+                                },
+                            }
+                        return json.dumps(obj, **kwargs)
+
+                    with patch.object(build, "json", SimpleNamespace(dumps=dumps)):
+                        fresh = build.package(
+                            source, output, version, platform, commit, {}, exporter
+                        )
+                fresh_bytes = fresh.read_bytes()
+                fresh.unlink()
+                sidecars = {}
+                for suffix in (".sha256", ".metadata.json", ".sbom.cdx.json"):
+                    path = fresh.with_name(fresh.name + suffix)
+                    sidecars[path] = path.read_text()
+                    path.unlink()
+
+                accepted = json.loads(
+                    original.with_name(original.name + ".metadata.json").read_bytes()
+                )["payload_sha256"]
+                (root / "build/known-releases.json").write_text(
+                    json.dumps(
+                        [
+                            {
+                                "tag": source_version,
+                                "platform": platform,
+                                "exporter": exporter,
+                                "payload_sha256": accepted,
+                            }
+                        ]
+                    )
+                )
+                downloads = {
+                    (source_version, "SHA256SUMS"): f"{checksum}  {original.name}\n".encode(),
+                    (source_version, original.name): original_bytes,
+                }
+                with (
+                    patch.object(revise_archive, "ROOT", root),
+                    patch.object(
+                        revise_archive,
+                        "download",
+                        side_effect=lambda *key, downloads=downloads: downloads[key],
+                    ),
+                    patch.object(
+                        revise_archive.subprocess, "check_output", side_effect=[b"", commit]
+                    ),
+                ):
+                    revise_archive.revise(version, source_version, platform, exporter)
+                self.assertEqual(fresh.read_bytes(), fresh_bytes)
+                for path, expected in sidecars.items():
+                    self.assertEqual(path.read_text(), expected)
 
     def test_custom_variant_gets_the_custom_binary_prefix_and_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
