@@ -86,10 +86,52 @@ $common.NoStart = $false
 $upgrade = @{Version='v0.1.0-rc.3';Archive=$rc3;Checksums=$sum}
 $installer = 'C:\input\prometheus\payload\install.ps1'
 if ($InstallerOverride) { $installer = $InstallerOverride }
+
+$previousHashes = @{}
+foreach ($file in @('mq_prometheus.exe','mq-config-check.exe','mq-dist.exe','mq-service.exe','config.json','identity.json')) {
+    $previousHashes[$file] = (Get-FileHash -LiteralPath (Join-Path $dest $file)).Hash
+}
+$serviceFilter = "Name='mq-exporter-qm1'"
+$previousService = Get-CimInstance Win32_Service -Filter $serviceFilter
+$repoint = $common.Clone()
+$repoint.QueueManager = 'QM2'
+$repoint.MQPath = 'C:\input\.\mq'
+$repoint.Repoint = $true
+$repoint.ReplaceConfig = $true
+Assert-Rejected {
+    $start = @{Calls=0}
+    # Shadow only the fixture invocation's first start, after replacement and SCM change.
+    function Start-Service {
+        [CmdletBinding()]
+        param([string]$Name)
+        $start.Calls++
+        if ($start.Calls -eq 1) {
+            Assert-True ((Get-Service $Name).Status -eq 'Stopped') 'Failure injection did not reach stopped service'
+            Assert-True ((Get-FileHash -LiteralPath (Join-Path $dest 'mq_prometheus.exe')).Hash -ne $oldBinaryHash) 'Failure injection did not reach binary replacement'
+            Assert-True ((Get-FileHash -LiteralPath $config).Hash -ne $configHash) 'Failure injection did not reach config replacement'
+            Assert-True ((Get-FileHash -LiteralPath (Join-Path $dest 'identity.json')).Hash -ne $previousHashes['identity.json']) 'Failure injection did not reach identity replacement'
+            Assert-True ((Get-CimInstance Win32_Service -Filter $serviceFilter).PathName -cne $previousService.PathName) 'Failure injection did not reach SCM path change'
+            throw 'Synthetic upgrade start failure'
+        }
+        Microsoft.PowerShell.Management\Start-Service -Name $Name
+    }
+    & $installer @repoint @upgrade
+} 'Synthetic upgrade start failure'
+Assert-True ((Get-Service mq-exporter-qm1).Status -eq 'Running') 'Rollback did not restart the previous service'
+foreach ($file in $previousHashes.Keys) {
+    Assert-True ((Get-FileHash -LiteralPath (Join-Path $dest $file)).Hash -eq $previousHashes[$file]) ('Rollback did not restore ' + $file)
+}
+$restoredService = Get-CimInstance Win32_Service -Filter $serviceFilter
+Assert-True ($restoredService.PathName -ceq $previousService.PathName -and $restoredService.StartName -eq $previousService.StartName -and $restoredService.StartMode -eq $previousService.StartMode) 'Rollback changed SCM path, account or startup type'
+Assert-Private $config
+Assert-Retry qm1
+Write-Output 'PASS: failed upgrade restored the previous installation and running service'
+
+$priorBackups = @(Get-ChildItem -LiteralPath $dest -Filter 'mq_prometheus.exe.bak-*' | Select-Object -ExpandProperty Name)
 & $installer @common @upgrade
 Assert-True ((Get-FileHash $config).Hash -eq $configHash) 'Upgrade overwrote user configuration'
 Assert-True ((Get-FileHash (Join-Path $dest 'mq_prometheus.exe')).Hash -eq (Get-FileHash C:\input\prometheus\payload\mq_prometheus.exe).Hash) 'Installed binary differs from candidate'
-$backups = @(Get-ChildItem -LiteralPath $dest -Filter 'mq_prometheus.exe.bak-*' | Where-Object { (Get-FileHash $_.FullName).Hash -eq $oldBinaryHash })
+$backups = @(Get-ChildItem -LiteralPath $dest -Filter 'mq_prometheus.exe.bak-*' | Where-Object { $_.Name -notin $priorBackups -and (Get-FileHash $_.FullName).Hash -eq $oldBinaryHash })
 Assert-True ($backups.Count -eq 1) 'Upgrade did not preserve previous executable'
 Assert-Private $config
 Assert-Retry qm1
