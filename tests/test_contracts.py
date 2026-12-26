@@ -1,9 +1,16 @@
+import hashlib
 import json
 import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "build"))
+import build
 
 
 class Contracts(unittest.TestCase):
@@ -14,6 +21,48 @@ class Contracts(unittest.TestCase):
         )
         inputs = json.loads((ROOT / "build/inputs.json").read_text())
         self.assertEqual(image, inputs["linux_image"], "linux_image must match linux.Dockerfile")
+
+    def test_download_uses_bounded_retries_and_keeps_tls_verification(self):
+        data = b"synthetic input"
+        sha = hashlib.sha256(data).hexdigest()
+        url = "https://example.com/input.zip"
+
+        def fake_curl(args, **kwargs):
+            Path(args[args.index("-o") + 1]).write_bytes(data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for platform in ("posix", "nt"):
+                with self.subTest(platform=platform):
+                    target = Path(tmp) / f"{platform}.zip"
+                    with (
+                        patch.object(build, "os", SimpleNamespace(name=platform, environ={})),
+                        patch.object(build.subprocess, "run", side_effect=fake_curl) as curl,
+                    ):
+                        build.download(url, target, sha)
+                    curl.assert_called_once()
+                    call = curl.call_args
+                    assert call is not None
+                    args = call.args[0]
+                    self.assertEqual(args[0], "curl")
+                    for flag in ("--connect-timeout", "--retry", "--retry-delay"):
+                        self.assertIn(flag, args)
+                        self.assertGreater(int(args[args.index(flag) + 1]), 0)
+                    self.assertIn("--retry-all-errors", args)
+                    self.assertEqual("--ssl-revoke-best-effort" in args, platform == "nt")
+                    self.assertNotIn("--insecure", args)
+                    self.assertNotIn("--ssl-no-revoke", args)
+                    self.assertEqual(args[-3:], ["-o", str(target), url])
+                    self.assertEqual(target.read_bytes(), data)
+
+    def test_download_failure_names_input_and_suggests_rerunning_job(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(
+                build.subprocess, "run", side_effect=subprocess.CalledProcessError(35, ["curl"])
+            ),
+            self.assertRaisesRegex(RuntimeError, r"fixture\.zip.*re-run the failed job"),
+        ):
+            build.download("https://example.com/fixture.zip", Path(tmp) / "fixture.zip", "")
 
     def test_bash_syntax(self):
         subprocess.run(["bash", "-n", str(ROOT / "install/install.sh")], check=True)
