@@ -59,7 +59,8 @@ try {
         Stop-Service $name
         (Get-Service $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         if (Get-Process -Name service-child -ErrorAction SilentlyContinue) { throw 'child survived service stop' }
-        $backups = @(Get-ChildItem -LiteralPath $logs -Filter 'exporter.log.*')
+        # Avoid Win32 -Filter 'exporter.log.*' because DOS wildcard rules also match 'exporter.log'.
+        $backups = @(Get-ChildItem -LiteralPath $logs -File | Where-Object { $_.Name -like 'exporter.log.*' })
         if ($backups.Count -ne 3 -or (Get-FileHash -LiteralPath "$log.1").Hash -ne $fullHash -or
             [IO.File]::ReadAllText("$log.2") -ne 'previous-1' -or [IO.File]::ReadAllText("$log.3") -ne 'previous-2') { throw 'Service log retention did not keep the three newest backups' }
         Write-Output 'SCM start, synthetic child restart, bounded stdout/stderr rotation and stop: PASS on this build host only'
