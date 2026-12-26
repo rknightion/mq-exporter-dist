@@ -22,10 +22,9 @@ are rejected before extraction. Scratch paths are uniquely owned. Replacement is
 staged in the destination filesystem, copied completely, flushed and renamed only
 after binary inspection and smoke checks. Existing files are copied to exclusively
 created `.bak-*` files first; a failed backup or rename returns failure without
-removing the installed executable. Retain backups for manual recovery. Updates
-can leave configuration/unit changes partially applied; this is not a whole-install
-transaction. On Windows, a failed update after stopping the service can leave it
-stopped; inspect the error and backups before restarting it.
+removing the installed executable. Retain backups for manual recovery. Linux
+updates can leave configuration or unit changes partially applied. For Windows
+updates, see [service recovery](windows.md#updates-and-service-control).
 
 System download utilities get a command-local `/usr/lib64:/lib64` library path,
 which takes precedence over loader-cache selection. This handles conflicts even

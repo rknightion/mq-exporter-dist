@@ -2,7 +2,12 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"time"
 )
 
-func main() { fmt.Println("synthetic child started"); time.Sleep(3 * time.Second) }
+func main() {
+	fmt.Println("synthetic child started")
+	fmt.Fprintln(os.Stderr, "synthetic child stderr")
+	time.Sleep(3 * time.Second)
+}

@@ -3,27 +3,111 @@ package main
 // Windows SCM adapter only. Collection remains in IBM's unchanged executable.
 import (
 	"flag"
-	"golang.org/x/sys/windows/svc"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"time"
+
+	"golang.org/x/sys/windows/svc"
 )
+
+const (
+	logLimit   = 10 * 1024 * 1024
+	logBackups = 3
+)
+
+type serviceLog struct {
+	path   string
+	file   *os.File
+	size   int64
+	failed chan struct{}
+}
+
+func (l *serviceLog) open() error {
+	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	l.file, l.size = f, st.Size()
+	return nil
+}
+
+func (l *serviceLog) close() error {
+	if l.file == nil {
+		return nil
+	}
+	err := l.file.Close()
+	l.file = nil
+	return err
+}
+
+func (l *serviceLog) rotate() error {
+	// Windows cannot rename the active log while this handle is open.
+	if err := l.close(); err != nil {
+		return err
+	}
+	for i := logBackups; i > 0; i-- {
+		source := l.path
+		if i > 1 {
+			source += "." + strconv.Itoa(i-1)
+		}
+		if err := os.Rename(source, l.path+"."+strconv.Itoa(i)); err != nil && (i == 1 || !os.IsNotExist(err)) {
+			return err
+		}
+	}
+	return l.open()
+}
+
+func (l *serviceLog) Write(p []byte) (written int, err error) {
+	defer func() {
+		if err != nil {
+			// Do not leave the exporter running with its output pipe broken.
+			select {
+			case l.failed <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	for len(p) > 0 {
+		if l.size >= logLimit {
+			if err := l.rotate(); err != nil {
+				return written, err
+			}
+		}
+		chunk := p[:min(len(p), int(logLimit-l.size))]
+		n, err := l.file.Write(chunk)
+		l.size += int64(n)
+		written += n
+		if err != nil {
+			return written, err
+		}
+		p = p[n:]
+	}
+	return written, nil
+}
 
 type handler struct{ binary, config, mq, logs string }
 
 func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	changes <- svc.Status{State: svc.StartPending}
-	log, e := os.OpenFile(filepath.Join(h.logs, "exporter.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if e != nil {
+	log := &serviceLog{path: filepath.Join(h.logs, "exporter.log"), failed: make(chan struct{}, 1)}
+	if err := log.open(); err != nil {
 		return false, 1
 	}
-	defer log.Close()
+	defer log.close()
 	for {
 		cmd := exec.Command(h.binary, "-f", h.config)
 		cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.Getenv("TEMP"), "TMP=" + os.Getenv("TMP"), "PATH=" + filepath.Join(h.mq, "bin64") + ";" + filepath.Join(os.Getenv("SystemRoot"), "System32")}
+		// A shared writer makes os/exec serialise output from both streams.
 		cmd.Stdout = log
 		cmd.Stderr = log
+		cmd.WaitDelay = 5 * time.Second // Bound pipe draining after the child exits.
 		if e := cmd.Start(); e != nil {
 			return false, 2
 		}
@@ -43,9 +127,18 @@ func (h *handler) Execute(_ []string, requests <-chan svc.ChangeRequest, changes
 					<-done
 					return false, 0
 				}
+			case <-log.failed:
+				_ = cmd.Process.Kill()
+				<-done
+				return true, 3
 			case <-done:
 				running = false
 			}
+		}
+		select {
+		case <-log.failed:
+			return true, 3
+		default:
 		}
 		timer := time.NewTimer(15 * time.Second)
 		waiting := true
