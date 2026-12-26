@@ -34,6 +34,18 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw ('Native command failed, exit ' + $LASTEXITCODE) }
 }
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, $utf8) }
+function Stop-InstalledService([string]$Name) {
+    $service = Get-Service -Name $Name
+    if ($service.Status -ne 'Stopped') {
+        Stop-Service -Name $Name
+        $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+    }
+}
+function Set-InstalledServicePath([string]$Name, [string]$Path) {
+    $service = Get-CimInstance Win32_Service -Filter ("Name='" + $Name + "'")
+    $change = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=$Path}
+    if ($change.ReturnValue -ne 0) { throw ('SCM path update failed, code ' + $change.ReturnValue) }
+}
 function Protect-Directory([string]$Path, [string]$Sid) {
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
@@ -91,36 +103,32 @@ $dest = Join-Path $InstallRoot $Instance
 Assert-SafePath $dest
 Assert-TrustedParent $dest
 $name = 'mq-exporter-' + $Instance
-$existing = Get-Service -Name $name -ErrorAction SilentlyContinue
-if ($existing -and -not (Test-Path -LiteralPath (Join-Path $dest 'identity.json'))) { throw 'Existing service is not managed by this installer' }
-if (-not $existing) {
-    if (-not $ServiceCredential -or $ServiceCredential.UserName -ne $ServiceAccount) { throw 'Supply ServiceCredential for the specified dedicated account; grant Log on as a service beforehand' }
-}
+$identityPath = Join-Path $dest 'identity.json'
 $identity = [ordered]@{qmgr=$QueueManager;port=$identityPort;account=$ServiceAccount;mq=$MQPath;mode=$Mode;channel=$Channel;connName=$ConnectionName;ccdt=$CCDT}
 if ($Exporter -eq 'otel') { $identity.exporter = 'otel'; $identity.endpoint = $OTLPEndpoint; $identity.insecure = [bool]$OTLPInsecure }
 $identityText = $identity | ConvertTo-Json -Compress
-if (Test-Path -LiteralPath (Join-Path $dest 'identity.json')) {
-    if ([IO.File]::ReadAllText((Join-Path $dest 'identity.json')) -ne $identityText -and -not ($Repoint -and $ReplaceConfig)) { throw 'Instance identity differs; use explicit Repoint and ReplaceConfig' }
-    $previous = Get-Content -Raw -LiteralPath (Join-Path $dest 'identity.json') | ConvertFrom-Json
-    if ($previous.account -ne $ServiceAccount) { throw 'Changing an existing SCM service account requires a separate administrator action' }
-}
-foreach ($file in @(Get-ChildItem -LiteralPath $InstallRoot -Filter identity.json -Recurse -ErrorAction SilentlyContinue)) {
-    if ($Exporter -eq 'prometheus' -and $file.DirectoryName -ne $dest -and (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).port -eq $Port) { throw 'Port reserved by another instance' }
-}
 $mutex = New-Object Threading.Mutex($false, 'Global\mq-exporter-dist-install')
 if (-not $mutex.WaitOne(0)) { $mutex.Dispose(); throw 'Another installer is active' }
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('mq-exporter-' + [Guid]::NewGuid().ToString('N'))
 $scratchCreated = $false
 $oldPath = $env:PATH
 $oldTLS = [Net.ServicePointManager]::SecurityProtocol
-$stopped = $false
+$restore = $false
+$keepScratch = $false
+$pathAttempted = $false
+$attempted = [Collections.Generic.List[string]]::new()
 try {
-    # Recheck shared reservations while all installer writes are serialized.
-    if (Test-Path -LiteralPath (Join-Path $dest 'identity.json')) {
-        if ([IO.File]::ReadAllText((Join-Path $dest 'identity.json')) -ne $identityText -and -not ($Repoint -and $ReplaceConfig)) { throw 'Instance changed during preflight' }
+    # Read shared service and reservation state under the installer lock.
+    $existing = Get-Service -Name $name -ErrorAction SilentlyContinue
+    if ($existing -and -not (Test-Path -LiteralPath $identityPath)) { throw 'Existing service is not managed by this installer' }
+    if (-not $existing -and (-not $ServiceCredential -or $ServiceCredential.UserName -ne $ServiceAccount)) { throw 'Supply ServiceCredential for the specified dedicated account; grant Log on as a service beforehand' }
+    if (Test-Path -LiteralPath $identityPath) {
+        $installedIdentity = [IO.File]::ReadAllText($identityPath)
+        if ($installedIdentity -ne $identityText -and -not ($Repoint -and $ReplaceConfig)) { throw 'Instance identity differs; use explicit Repoint and ReplaceConfig' }
+        if (($installedIdentity | ConvertFrom-Json).account -ne $ServiceAccount) { throw 'Changing an existing SCM service account requires a separate administrator action' }
     }
     foreach ($file in @(Get-ChildItem -LiteralPath $InstallRoot -Filter identity.json -Recurse -ErrorAction SilentlyContinue)) {
-        if ($Exporter -eq 'prometheus' -and $file.DirectoryName -ne $dest -and (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).port -eq $Port) { throw 'Port reserved during preflight' }
+        if ($Exporter -eq 'prometheus' -and $file.DirectoryName -ne $dest -and (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).port -eq $Port) { throw 'Port reserved by another instance' }
     }
     if ($Archive -and -not $Checksums) { throw 'Archive requires Checksums' }
     # New-Item without Force refuses an existing path; cleanup needs ownership.
@@ -186,31 +194,82 @@ try {
     $acl = Get-Acl -LiteralPath $logs
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($ServiceAccount,'Modify','ContainerInherit,ObjectInherit','None','Allow')))
     Set-Acl -LiteralPath $logs -AclObject $acl
-    if ($existing -and $existing.Status -ne 'Stopped') { Stop-Service -Name $name; (Get-Service $name).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)); $stopped = $true }
-    foreach ($binary in @($exporterBinary,'mq-config-check.exe','mq-dist.exe','mq-service.exe')) { Invoke-Native $helper @('replace',(Join-Path $payload $binary),(Join-Path $dest $binary)) }
-    if (-not (Test-Path -LiteralPath $config) -or $ReplaceConfig) { Invoke-Native $helper @('replace',$candidateConfig,$config) }
-    Write-Utf8 (Join-Path $scratch 'identity.json') $identityText
-    Invoke-Native $helper @('replace',(Join-Path $scratch 'identity.json'),(Join-Path $dest 'identity.json'))
+    $sources = [ordered]@{}
+    foreach ($binary in @($exporterBinary,'mq-config-check.exe','mq-dist.exe','mq-service.exe')) { $sources[$binary] = Join-Path $payload $binary }
+    if (-not (Test-Path -LiteralPath $config) -or $ReplaceConfig) { $sources['config.json'] = $candidateConfig }
+    $sources['identity.json'] = Join-Path $scratch 'identity.json'
+    Write-Utf8 $sources['identity.json'] $identityText
+    if ($existing) {
+        $rollback = Join-Path $scratch 'rollback'
+        $null = New-Item -ItemType Directory -Path $rollback
+        foreach ($file in $sources.Keys) {
+            $target = Join-Path $dest $file
+            Assert-SafePath $target
+            if (Test-Path -LiteralPath $target -PathType Leaf) { [IO.File]::Copy($target,(Join-Path $rollback $file)) }
+            elseif (Test-Path -LiteralPath $target) { throw ('Expected a file: ' + $file) }
+        }
+        $previousPath = (Get-CimInstance Win32_Service -Filter ("Name='" + $name + "'")).PathName
+        if (-not $previousPath) { throw 'Could not read the previous SCM path' }
+        $existing.Refresh()
+        $wasRunning = $existing.Status -eq 'Running'
+        $restore = $true
+        Stop-InstalledService $name
+    }
+    foreach ($file in $sources.Keys) {
+        $attempted.Add($file)
+        Invoke-Native $helper @('replace',$sources[$file],(Join-Path $dest $file))
+    }
     $command = '"' + (Join-Path $dest 'mq-service.exe') + '" -name "' + $name + '" -binary "' + (Join-Path $dest $exporterBinary) + '" -config "' + $config + '" -mq "' + $MQPath + '" -logs "' + $logs + '"'
     if (-not $existing) { $null = New-Service -Name $name -BinaryPathName $command -Credential $ServiceCredential -StartupType Automatic }
     else {
-        $serviceObject = Get-CimInstance Win32_Service -Filter ("Name='" + $name + "'")
-        $change = Invoke-CimMethod -InputObject $serviceObject -MethodName Change -Arguments @{PathName=$command}
-        if ($change.ReturnValue -ne 0) { throw ('SCM path update failed, code ' + $change.ReturnValue) }
+        $pathAttempted = $true
+        Set-InstalledServicePath $name $command
     }
     if (-not $NoStart) { Start-Service -Name $name }
     Write-Output 'Installed. MQ connection and queue coverage are not yet verified.'
     if ($Exporter -eq 'prometheus') { Write-Output ('Check: & "' + (Join-Path $dest 'mq-dist.exe') + '" health --qmgr "' + $QueueManager + '" --url "http://127.0.0.1:' + $Port + '/metrics"') }
     else { Write-Output 'Verify queue-manager attributes and queue metrics at your OTLP receiver; no HTTP health listener is provided.' }
 } catch {
-    if ($stopped) { Write-Warning 'The existing service was stopped. Inspect the error and backups before restarting it manually.' }
+    if ($restore) {
+        $rollbackErrors = [Collections.Generic.List[string]]::new()
+        if ($attempted.Count -gt 0 -or $pathAttempted) {
+            try { Stop-InstalledService $name }
+            catch { $rollbackErrors.Add('could not stop service: ' + $_.Exception.Message) }
+            if ($rollbackErrors.Count -eq 0) {
+                foreach ($file in $attempted) {
+                    try {
+                        $saved = Join-Path $rollback $file
+                        $target = Join-Path $dest $file
+                        if (Test-Path -LiteralPath $saved) { $null = Invoke-Native $helper @('replace',$saved,$target) }
+                        elseif (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+                    } catch { $rollbackErrors.Add(('could not restore {0}: {1}' -f $file,$_.Exception.Message)) }
+                }
+                if ($pathAttempted) {
+                    try { Set-InstalledServicePath $name $previousPath }
+                    catch { $rollbackErrors.Add('could not restore SCM path: ' + $_.Exception.Message) }
+                }
+            }
+        }
+        if ($rollbackErrors.Count -eq 0 -and $wasRunning) {
+            try {
+                $service = Get-Service -Name $name
+                if ($service.Status -eq 'StopPending') { $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30)) }
+                if ($service.Status -ne 'Running') { Start-Service -Name $name }
+                $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
+            } catch { $rollbackErrors.Add('could not restart previous service: ' + $_.Exception.Message) }
+        }
+        if ($rollbackErrors.Count -gt 0) {
+            $keepScratch = $true
+            Write-Warning -WarningAction Continue ('Upgrade rollback failed: ' + ($rollbackErrors -join '; ') + '. Previous files retained in ' + $rollback)
+        } else { Write-Warning -WarningAction Continue 'The previous installation was restored.' }
+    }
     throw
 } finally {
     $env:PATH = $oldPath
     [Net.ServicePointManager]::SecurityProtocol = $oldTLS
-    # Only this invocation's reserved scratch directory is removed.
+    # Keep the private snapshot if manual recovery is needed.
     try {
-        if ($scratchCreated -and (Test-Path -LiteralPath $scratch)) { Remove-Item -LiteralPath $scratch -Recurse -Force }
+        if ($scratchCreated -and -not $keepScratch -and (Test-Path -LiteralPath $scratch)) { Remove-Item -LiteralPath $scratch -Recurse -Force }
     } finally {
         $mutex.ReleaseMutex()
         $mutex.Dispose()

@@ -149,7 +149,8 @@ expect_exit 2 bash "$work/src/update.sh" --custom-archive "$(asset custom v6.0.0
   --root /srv/mqx --root '/srv/mq x' --settle 1 --health-timeout 10
 grep -q '^qm2 .*updated' "$work/out" && grep -q '^qm3 .*rolled-back' "$work/out" || { cat "$work/out"; fail 'health failure not rolled back'; }
 [[ $(release '/srv/mq x/qm3') == v6.0.0-custom-2 && $(pid qm3) != "$qm3_pid" ]] || fail 'health rollback state'
-/opt/mq-exporter/qm1/mq-dist health --qmgr QM3 --url http://127.0.0.1:9159/metrics | grep -q '"connected":true' || fail 'rolled-back instance unhealthy'
+/opt/mq-exporter/qm1/mq-dist health --qmgr QM3 --url http://127.0.0.1:9159/metrics |
+  grep '"connected":true' >/dev/null || fail 'rolled-back instance unhealthy'
 pass 'post-update health failure rolled back to the healthy release'
 
 sw() { bash "$work/src/update.sh" "$@" --native-archive "$(asset prometheus v6.0.0-2)" --native-checksums "$sums" \

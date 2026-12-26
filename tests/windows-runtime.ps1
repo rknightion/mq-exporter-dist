@@ -22,26 +22,49 @@ try {
     $name = 'mq-dist-test-' + [Guid]::NewGuid().ToString('N')
     $child = Join-Path $Output 'service-child.exe'
     $wrapper = Join-Path $Output 'mq-service.exe'
-    $command = '"' + $wrapper + '" -name "' + $name + '" -binary "' + $child + '" -config "' + $config + '" -mq "' + $MQPath + '" -logs "' + $Output + '"'
+    $logs = Join-Path $Output $name
+    $log = Join-Path $logs 'exporter.log'
+    $command = '"' + $wrapper + '" -name "' + $name + '" -binary "' + $child + '" -config "' + $config + '" -mq "' + $MQPath + '" -logs "' + $logs + '"'
     $created = $false
+    $null = New-Item -ItemType Directory -Path $logs
     try {
+        # Seed a full log and retention history from an earlier service run.
+        $stream = [IO.File]::Create($log)
+        try {
+            $stream.SetLength(10MB)
+            $stream.Position = 10MB - 1
+            $stream.WriteByte(10)
+        } finally { $stream.Dispose() }
+        $fullHash = (Get-FileHash -LiteralPath $log).Hash
+        foreach ($slot in 1..3) { [IO.File]::WriteAllText("$log.$slot", "previous-$slot", $utf8) }
         $null = New-Service -Name $name -BinaryPathName $command
         $created = $true
-        $baseline = @(Select-String -LiteralPath (Join-Path $Output 'exporter.log') -Pattern '^synthetic child started$' -ErrorAction SilentlyContinue).Count
         Start-Service $name
         $deadline = (Get-Date).AddSeconds(30)
         do {
             Start-Sleep -Seconds 1
-            $starts = @(Select-String -LiteralPath (Join-Path $Output 'exporter.log') -Pattern '^synthetic child started$' -ErrorAction SilentlyContinue)
-        } while ($starts.Count -lt ($baseline + 2) -and (Get-Date) -lt $deadline)
+            $size = (Get-Item -LiteralPath $log -ErrorAction SilentlyContinue).Length
+            if ($size -gt 10MB) { throw 'Service log exceeded 10 MiB' }
+            # Do not hold a read handle open on the full log while it rotates.
+            $starts = @()
+            $errors = @()
+            if ($size -lt 10MB) {
+                $starts = @(Select-String -LiteralPath $log -Pattern '^synthetic child started$' -ErrorAction SilentlyContinue)
+                $errors = @(Select-String -LiteralPath $log -Pattern '^synthetic child stderr$' -ErrorAction SilentlyContinue)
+            }
+        } while (($starts.Count -lt 2 -or $errors.Count -lt 2) -and (Get-Date) -lt $deadline)
         if ((Get-Service $name).Status -ne 'Running') { throw 'SCM adapter stopped unexpectedly' }
-        $starts = @(Select-String -LiteralPath (Join-Path $Output 'exporter.log') -Pattern '^synthetic child started$')
-        if ($starts.Count -lt ($baseline + 2)) { throw 'child restart was not observed' }
+        if ($starts.Count -ne 2) { throw 'child restart was not observed in the current log' }
+        if ($errors.Count -ne 2) { throw 'Current log lost child stderr writes' }
         Stop-Service $name
         (Get-Service $name).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         if (Get-Process -Name service-child -ErrorAction SilentlyContinue) { throw 'child survived service stop' }
-        Write-Output 'SCM start, synthetic child restart and stop: PASS on this build host only'
+        $backups = @(Get-ChildItem -LiteralPath $logs -Filter 'exporter.log.*')
+        if ($backups.Count -ne 3 -or (Get-FileHash -LiteralPath "$log.1").Hash -ne $fullHash -or
+            [IO.File]::ReadAllText("$log.2") -ne 'previous-1' -or [IO.File]::ReadAllText("$log.3") -ne 'previous-2') { throw 'Service log retention did not keep the three newest backups' }
+        Write-Output 'SCM start, synthetic child restart, bounded stdout/stderr rotation and stop: PASS on this build host only'
     } finally {
         if ($created) { Stop-Service $name -ErrorAction SilentlyContinue; & (Join-Path $env:SystemRoot 'System32\sc.exe') delete $name | Out-Null }
+        Remove-Item -LiteralPath $logs -Recurse -Force
     }
 } finally { $env:PATH = $oldPath }
