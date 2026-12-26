@@ -17,7 +17,7 @@
   "service_xsys_commit": "397d5f80920585bc27433d878aba498d062f81e1",
   "service_xsys_zip_sha256": "e51c1c88045b4edbe48ad810122131381ff541c89edbd97ef833ed6653b59e6a",
   "service_xsys_module_sum": "h1:dO4czNzziLiiXplLQgBCEpCvXQ3dnkn0SdaZSYdQ+FY=",
-  "linux_gcc": "8.5.0-29.el8_10",
+  "linux_gcc": "8.5.0-31.el8_10",
   "linux_binutils": "2.30-128.el8_10",
-  "linux_glibc_devel": "2.28-251.el8_10.48"
+  "linux_glibc_devel": "2.28-251.el8_10.55.1"
 }
