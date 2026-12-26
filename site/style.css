@@ -71,12 +71,13 @@ button, .button {
 .layout {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr) 196px;
-  gap: var(--space-8);
+  gap: 0 var(--space-8);
   max-width: 1384px;
   margin: auto;
   padding: 0 var(--space-8);
 }
 .sidebar, .page-toc {
+  grid-row: 1 / span 2;
   position: sticky;
   top: 76px;
   align-self: start;
@@ -85,6 +86,7 @@ button, .button {
   padding: var(--space-3) var(--space-1);
   font-size: var(--font-size-md);
 }
+.sidebar { grid-column: 1; }
 .sidebar nav a, .page-toc a {
   display: block;
   padding: var(--space-1) var(--space-3);
@@ -130,11 +132,11 @@ button, .button {
 #search-status:not(:empty) { margin-top: var(--space-2); }
 #search-results { padding-left: var(--space-4); font-size: var(--font-size-sm); }
 #search-results:empty { display: none; }
-.page-toc { border-left: 1px solid var(--color-border-default); }
+.page-toc { grid-column: 3; border-left: 1px solid var(--color-border-default); }
 .page-toc a { font-size: var(--font-size-sm); }
 
 /* The illustration is reserved for the landing page. */
-main { min-width: 0; padding: var(--space-6) 0 var(--space-8); overflow-wrap: anywhere; }
+main { grid-column: 2; grid-row: 1; min-width: 0; padding: var(--space-6) 0 0; overflow-wrap: anywhere; }
 main img { display: block; max-width: 100%; height: auto; margin: var(--space-5) 0; }
 h1, h2, h3 { line-height: 1.2; letter-spacing: -0.025em; }
 h1 { font-size: clamp(30px, 3vw, 40px); margin: 0 0 var(--space-6); }
@@ -225,10 +227,17 @@ tr:hover td { background: var(--color-bg-hover); }
   padding: var(--space-5) 0;
   border-top: 1px solid var(--color-border-default);
 }
-footer { color: var(--color-fg-muted); font-size: var(--font-size-sm); margin-top: var(--space-8); }
+footer {
+  grid-column: 2;
+  grid-row: 2;
+  color: var(--color-fg-muted);
+  font-size: var(--font-size-sm);
+  margin-top: var(--space-8);
+  padding-bottom: var(--space-8);
+}
 
 @media (max-width: 1200px) {
-  .layout { grid-template-columns: 208px minmax(0, 1fr); gap: var(--space-6); }
+  .layout { grid-template-columns: 208px minmax(0, 1fr); gap: 0 var(--space-6); }
   .page-toc { display: none; }
 }
 @media (max-width: 760px) {

@@ -6,6 +6,51 @@ const { chromium } = require('playwright');
 const origin = 'https://docs.test';
 const site = resolve('.work/site-html');
 
+async function checkCodeBlocks(page) {
+  await page.evaluate(() => document.fonts.ready.then(
+    () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  ));
+  return page.evaluate(() => {
+    const blocks = [...document.querySelectorAll('main pre')];
+    const tables = [...document.querySelectorAll('main table')];
+    return {
+      blocks: blocks.map(node => ({
+        overflows: node.scrollWidth > node.clientWidth,
+        tabindex: node.getAttribute('tabindex'),
+        role: node.getAttribute('role'),
+        ariaLabel: node.getAttribute('aria-label'),
+      })),
+      tableRoles: tables.map(node => node.getAttribute('role')),
+    };
+  });
+}
+
+function verifyCodeBlockState(problems, label, state) {
+  for (const [index, block] of state.blocks.entries()) {
+    if (block.overflows) {
+      if (block.tabindex !== '0') {
+        problems.push(`${label} pre[${index}]: overflowing block missing tabindex="0"`);
+      }
+      if (block.role !== 'group') {
+        problems.push(`${label} pre[${index}]: overflowing block expected role="group", got ${block.role}`);
+      }
+      const name = block.ariaLabel?.trim() || '';
+      if (!name || name.includes('\u00b6')) {
+        problems.push(`${label} pre[${index}]: overflowing block needs clean aria-label, got "${block.ariaLabel}"`);
+      }
+    } else {
+      if (block.tabindex !== null || block.role !== null || block.ariaLabel !== null) {
+        problems.push(`${label} pre[${index}]: non-overflowing block retained tabindex/role/aria-label`);
+      }
+    }
+  }
+  for (const [index, role] of state.tableRoles.entries()) {
+    if (role !== null) {
+      problems.push(`${label} table[${index}]: expected native table role, got role="${role}"`);
+    }
+  }
+}
+
 async function structure(page) {
   const problems = [];
   for (const path of ['/', '/custom/']) {
@@ -22,6 +67,62 @@ async function structure(page) {
     if (!await headers.count() || await unnamed.count()) {
       problems.push(`${path}: expected column headers with no empty names`);
     }
+  }
+
+  for (const path of ['/', '/custom/', '/404.html']) {
+    await page.goto(origin + path);
+    if (await page.getByRole('contentinfo').count() !== 1) {
+      problems.push(`${path}: expected one contentinfo landmark outside main`);
+    }
+    if (path === '/404.html') {
+      const title = await page.title();
+      if (!title.startsWith('Page not found') || !title.includes('MQ exporters')) {
+        problems.push(`/404.html: expected descriptive title with "Page not found" and "MQ exporters", got "${title}"`);
+      }
+    }
+  }
+
+  for (const [width, height] of [[1280, 800], [1024, 768], [375, 812]]) {
+    await page.setViewportSize({ width, height });
+    for (const path of ['/', '/404.html']) {
+      await page.goto(origin + path);
+      const layout = await page.evaluate(() => {
+        const main = document.querySelector('main')?.getBoundingClientRect();
+        const footer = document.querySelector('footer')?.getBoundingClientRect();
+        return main && footer ? { main, footer } : null;
+      });
+      if (!layout) {
+        problems.push(`${path} (${width}x${height}): missing main or footer element`);
+        continue;
+      }
+      if (layout.footer.y < layout.main.y + layout.main.height - 1) {
+        problems.push(`${path} (${width}x${height}): footer sits above the bottom of main`);
+      }
+      if (width > 760) {
+        if (
+          Math.abs(layout.footer.x - layout.main.x) > 1
+          || Math.abs(layout.footer.width - layout.main.width) > 1
+        ) {
+          problems.push(`${path} (${width}x${height}): footer does not align with main column`);
+        }
+      }
+    }
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const path of ['/', '/custom/']) {
+    await page.goto(origin + path);
+    const desktop = await checkCodeBlocks(page);
+    verifyCodeBlockState(problems, `${path} 1280x800`, desktop);
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobile = await checkCodeBlocks(page);
+    verifyCodeBlockState(problems, `${path} 375x812`, mobile);
+    if (!mobile.blocks.some(block => block.overflows)) {
+      problems.push(`${path} 375x812: expected at least one overflowing code block`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const restored = await checkCodeBlocks(page);
+    verifyCodeBlockState(problems, `${path} restored 1280x800`, restored);
   }
   assert.ok(!problems.length, problems.join('\n'));
 }
@@ -106,7 +207,8 @@ async function main() {
     page.setDefaultTimeout(5000);
     await page.route(`${origin}/**`, route => {
       const { pathname } = new URL(route.request().url());
-      const path = pathname.endsWith('/') ? `${pathname}index.html` : pathname;
+      const trimmed = pathname.replace(/^\/mq-exporter-dist(?=\/|$)/, '') || '/';
+      const path = trimmed.endsWith('/') ? `${trimmed}index.html` : trimmed;
       return route.fulfill({ path: resolve(site, `.${path}`) });
     });
     await (check === 'structure' ? structure : searchStatus)(page);

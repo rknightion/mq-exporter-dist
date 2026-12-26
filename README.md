@@ -36,7 +36,7 @@ versions are separate from IBM's exporter version. The optional
 separate Prometheus and OpenTelemetry packages for Linux and Windows, and
 [v6.0.0-custom-3](https://github.com/rknightion/mq-exporter-dist/releases/tag/v6.0.0-custom-3),
 a Linux Prometheus build that adds a per-queue [QDEPTHHI gauge](docs/custom.md).
-Signed v6.0.0 RPMs remain current.
+Signed [v6.0.0 RPMs](https://github.com/rknightion/mq-exporter-dist/releases/tag/v6.0.0) remain current; newer archive revisions carry no RPM files.
 
 ### Quick start on Linux
 

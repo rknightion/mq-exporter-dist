@@ -29,7 +29,11 @@ acceptance and remain prerelease candidates.
 Build metadata records build-time checks, not
 subsequent native validation.
 
-Separate signed RPMs install only the selected IBM exporter and its systemd
-template. They preserve administrator configuration, require explicit service
-startup and do not bundle IBM MQ libraries. A public hosted yum repository is
-not yet available.
+This archive release carries no RPM files. Signed RPMs are published separately
+after native acceptance and remain on the
+[v6.0.0 release](https://github.com/rknightion/mq-exporter-dist/releases/tag/v6.0.0);
+see the [RPM installation guide](https://rknightion.github.io/mq-exporter-dist/rpm/)
+for verification and installation steps. Separate signed RPMs install only the
+selected IBM exporter and its systemd template, preserve administrator
+configuration, require explicit service startup and do not bundle IBM MQ
+libraries. A public hosted yum repository is not yet available.

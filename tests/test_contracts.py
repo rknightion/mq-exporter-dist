@@ -139,6 +139,19 @@ class Contracts(unittest.TestCase):
         for path in (ROOT / "build").glob("*.py"):
             compile(path.read_text(), str(path), "exec")
 
+    def test_native_release_notes_disclaim_rpms_and_point_to_rpm_release(self):
+        notes = (ROOT / "build/candidate-notes.md").read_text(encoding="utf-8")
+        self.assertRegex(
+            notes.lower(),
+            r"\b(?:carries no|no)\s+rpm\s+(?:files|packages)\b",
+            "native release notes must state that the archive release carries no RPM files",
+        )
+        self.assertRegex(
+            notes,
+            r"https://github\.com/rknightion/mq-exporter-dist/releases/tag/v\d+\.\d+\.\d+|docs/rpm\.md|https://rknightion\.github\.io/mq-exporter-dist/rpm/",
+            "native release notes must point operators to the separate RPM release or RPM guide",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
