@@ -135,6 +135,42 @@ class Contracts(unittest.TestCase):
         self.assertIn("not an MQ identifier", result.stderr)
         self.assertIn("--instance qm1", result.stderr)
 
+    def test_uninstall_cli_contracts(self):
+        installer = str(ROOT / "install/install.sh")
+        help_result = subprocess.run(
+            ["bash", installer, "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        for flag in ("--uninstall", "--purge", "--dry-run"):
+            self.assertIn(flag, help_result.stdout)
+
+        cases = [
+            (["--uninstall"], "--instance required"),
+            (["--uninstall", "--instance", "QM1"], "local lowercase service label"),
+            (["--purge", "--instance", "qm1"], "--purge requires --uninstall"),
+            (["--dry-run", "--instance", "qm1"], "--dry-run requires --uninstall"),
+            (["--uninstall", "--instance", "qm1", "--version", "v6.0.0"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--qmgr", "QM1"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--service-user", "mqmon"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--port", "9157"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--exporter", "otel"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--custom"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--list-qmgrs"], "cannot be used"),
+            (["--uninstall", "--instance", "qm1", "--preflight-only"], "cannot be used"),
+        ]
+        for args, expected in cases:
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["bash", installer, *args],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+
     def test_build_scripts_compile(self):
         for path in (ROOT / "build").glob("*.py"):
             compile(path.read_text(), str(path), "exec")

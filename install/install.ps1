@@ -1,34 +1,47 @@
 #requires -Version 5.1
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Install', SupportsShouldProcess=$true)]
 param(
-    [Parameter(Mandatory=$true)][ValidatePattern('\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?(-rc\.[1-9][0-9]*)?\z', Options='None')][string]$Version,
+    [Parameter(ParameterSetName='Install', Mandatory=$true)][ValidatePattern('\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?(-rc\.[1-9][0-9]*)?\z', Options='None')][string]$Version,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-z][a-z0-9-]{0,39}$')][string]$Instance,
-    [Parameter(Mandatory=$true)][string]$QueueManager,
-    [Parameter(Mandatory=$true)][string]$ServiceAccount,
-    [string]$Archive, [string]$Checksums,
-    [string]$MQPath = 'C:\Program Files\IBM\MQ',
+    [Parameter(ParameterSetName='Install', Mandatory=$true)][string]$QueueManager,
+    [Parameter(ParameterSetName='Install', Mandatory=$true)][string]$ServiceAccount,
+    [Parameter(ParameterSetName='Install')][string]$Archive,
+    [Parameter(ParameterSetName='Install')][string]$Checksums,
+    [Parameter(ParameterSetName='Install')][string]$MQPath = 'C:\Program Files\IBM\MQ',
     [string]$InstallRoot = 'C:\Program Files\mq-exporter',
-    [ValidateRange(1,65535)][int]$Port = 9157,
-    [ValidateSet('prometheus','otel')][string]$Exporter = 'prometheus',
-    [string]$OTLPEndpoint = '', [switch]$OTLPInsecure,
-    [string]$Queues = 'APP.*,!SYSTEM.*,!AMQ.*', [string]$Channels = '*',
-    [ValidateSet('bindings','client')][string]$Mode = 'bindings',
-    [string]$Channel = '', [string]$ConnectionName = '', [string]$CCDT = '',
-    [string]$MQUser = '', [string]$PasswordFile = '',
-    [switch]$ReplaceConfig, [switch]$Repoint, [switch]$NoStart,
-    [System.Management.Automation.PSCredential]$ServiceCredential
+    [Parameter(ParameterSetName='Install')][ValidateRange(1,65535)][int]$Port = 9157,
+    [Parameter(ParameterSetName='Install')][ValidateSet('prometheus','otel')][string]$Exporter = 'prometheus',
+    [Parameter(ParameterSetName='Install')][string]$OTLPEndpoint = '',
+    [Parameter(ParameterSetName='Install')][switch]$OTLPInsecure,
+    [Parameter(ParameterSetName='Install')][string]$Queues = 'APP.*,!SYSTEM.*,!AMQ.*',
+    [Parameter(ParameterSetName='Install')][string]$Channels = '*',
+    [Parameter(ParameterSetName='Install')][ValidateSet('bindings','client')][string]$Mode = 'bindings',
+    [Parameter(ParameterSetName='Install')][string]$Channel = '',
+    [Parameter(ParameterSetName='Install')][string]$ConnectionName = '',
+    [Parameter(ParameterSetName='Install')][string]$CCDT = '',
+    [Parameter(ParameterSetName='Install')][string]$MQUser = '',
+    [Parameter(ParameterSetName='Install')][string]$PasswordFile = '',
+    [Parameter(ParameterSetName='Install')][switch]$ReplaceConfig,
+    [Parameter(ParameterSetName='Install')][switch]$Repoint,
+    [Parameter(ParameterSetName='Install')][switch]$NoStart,
+    [Parameter(ParameterSetName='Install')][System.Management.Automation.PSCredential]$ServiceCredential,
+    [Parameter(ParameterSetName='Uninstall', Mandatory=$true)][switch]$Uninstall,
+    [Parameter(ParameterSetName='Uninstall')][switch]$Purge
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($PSCmdlet.ParameterSetName -eq 'Install' -and $WhatIfPreference) { throw 'WhatIf is only supported with Uninstall' }
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $exporterBinary = 'mq_' + $Exporter + '.exe'
 $prefix = 'mq-exporter-dist'
 $identityPort = $Port
-if ($Exporter -eq 'otel') {
-    if (-not $OTLPEndpoint) { throw 'OTLP endpoint required' }
-    $prefix = 'mq-otel-dist'
-    $identityPort = 0
-} elseif ($OTLPEndpoint -or $OTLPInsecure) { throw 'OTLP settings require otel exporter' }
+if ($PSCmdlet.ParameterSetName -eq 'Install') {
+    if ($Exporter -eq 'otel') {
+        if (-not $OTLPEndpoint) { throw 'OTLP endpoint required' }
+        $prefix = 'mq-otel-dist'
+        $identityPort = 0
+    } elseif ($OTLPEndpoint -or $OTLPInsecure) { throw 'OTLP settings require otel exporter' }
+}
 function Invoke-Native([string]$File, [string[]]$Arguments) {
     & $File @Arguments
     if ($LASTEXITCODE -ne 0) { throw ('Native command failed, exit ' + $LASTEXITCODE) }
@@ -36,9 +49,13 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, $utf8) }
 function Stop-InstalledService([string]$Name) {
     $service = Get-Service -Name $Name
-    if ($service.Status -ne 'Stopped') {
-        Stop-Service -Name $Name
-        $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+    try {
+        if ($service.Status -ne 'Stopped') {
+            Stop-Service -Name $Name
+            $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+        }
+    } finally {
+        $service.Dispose()
     }
 }
 function Set-InstalledServicePath([string]$Name, [string]$Path) {
@@ -111,17 +128,140 @@ $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run elevated' }
 Assert-SafePath $InstallRoot 'InstallRoot'
 Assert-TrustedParent $InstallRoot
+$dest = Join-Path $InstallRoot $Instance
+Assert-SafePath $dest 'instance directory'
+Assert-TrustedParent $dest
+$name = 'mq-exporter-' + $Instance
+$identityPath = Join-Path $dest 'identity.json'
+if ($PSCmdlet.ParameterSetName -eq 'Uninstall') {
+    $mutex = New-Object Threading.Mutex($false, 'Global\mq-exporter-dist-install')
+    if (-not $mutex.WaitOne(0)) { $mutex.Dispose(); throw 'Another installer is active' }
+    try {
+        if ((Test-Path -LiteralPath $dest) -and -not (Test-Path -LiteralPath $dest -PathType Container)) {
+            throw ('Expected instance directory: ' + (Format-DiagnosticPath $dest))
+        }
+        $existing = Get-Service -Name $name -ErrorAction SilentlyContinue
+        $serviceExists = $null -ne $existing
+        if ($existing) { $existing.Dispose() }
+        if ($serviceExists -and -not (Test-Path -LiteralPath $identityPath)) {
+            throw ('Existing service is not managed by this installer: ' + $name)
+        }
+        if (-not (Test-Path -LiteralPath $identityPath)) {
+            throw ('Instance is not managed or not installed: ' + $name)
+        }
+        Assert-SafePath $identityPath 'identity record'
+        if (-not (Test-Path -LiteralPath $identityPath -PathType Leaf)) {
+            throw ('Expected identity file: ' + (Format-DiagnosticPath $identityPath))
+        }
+        try {
+            $idObj = [IO.File]::ReadAllText($identityPath) | ConvertFrom-Json
+            if (-not $idObj -or $null -eq $idObj.PSObject.Properties['qmgr'] -or $null -eq $idObj.PSObject.Properties['account']) {
+                throw 'Missing identity fields'
+            }
+        } catch {
+            throw ('Invalid identity record: ' + (Format-DiagnosticPath $identityPath))
+        }
+        if ($serviceExists) {
+            $serviceCim = Get-CimInstance Win32_Service -Filter ("Name='" + $name + "'")
+            if (-not $serviceCim -or -not $serviceCim.PathName) {
+                throw ('Could not read SCM path for service: ' + $name)
+            }
+            $expectedPrefix = '"' + (Join-Path $dest 'mq-service.exe') + '" '
+            if (-not $serviceCim.PathName.StartsWith($expectedPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                throw ('Existing service binary path does not match managed instance directory: ' + $name)
+            }
+        }
+        $filesToRemove = [Collections.Generic.List[string]]::new()
+        foreach ($item in @('mq_prometheus.exe','mq_otel.exe','mq-config-check.exe','mq-dist.exe','mq-service.exe','identity.json')) {
+            $target = Join-Path $dest $item
+            if (Test-Path -LiteralPath $target) {
+                Assert-SafePath $target 'installed file'
+                if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+                    throw ('Expected a file: ' + (Format-DiagnosticPath $target))
+                }
+                $filesToRemove.Add($target)
+            }
+        }
+        $logsDir = Join-Path $dest 'logs'
+        $logsExists = $false
+        if ($Purge) {
+            $configPath = Join-Path $dest 'config.json'
+            if (Test-Path -LiteralPath $configPath) {
+                Assert-SafePath $configPath 'configuration file'
+                if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+                    throw ('Expected a file: ' + (Format-DiagnosticPath $configPath))
+                }
+                $filesToRemove.Add($configPath)
+            }
+            foreach ($bak in @(Get-ChildItem -LiteralPath $dest -Filter '*.bak-*' -Force -ErrorAction SilentlyContinue)) {
+                Assert-SafePath $bak.FullName 'backup file'
+                if ($bak.PSIsContainer) {
+                    throw ('Expected a file: ' + (Format-DiagnosticPath $bak.FullName))
+                }
+                $filesToRemove.Add($bak.FullName)
+            }
+            if (Test-Path -LiteralPath $logsDir) {
+                Assert-SafePath $logsDir 'logs directory'
+                if (-not (Test-Path -LiteralPath $logsDir -PathType Container)) {
+                    throw ('Expected logs directory: ' + (Format-DiagnosticPath $logsDir))
+                }
+                foreach ($child in @(Get-ChildItem -LiteralPath $logsDir -Recurse -Force -ErrorAction SilentlyContinue)) {
+                    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        throw ('Reparse points are not allowed in logs directory: ' + (Format-DiagnosticPath $child.FullName))
+                    }
+                }
+                $logsExists = $true
+            }
+        }
+        if ($serviceExists) {
+            if ($PSCmdlet.ShouldProcess($name, 'Stop and delete Windows service')) {
+                Stop-InstalledService $name
+                & sc.exe delete $name | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw ('Service deletion failed, exit ' + $LASTEXITCODE) }
+            }
+        }
+        foreach ($target in $filesToRemove) {
+            if ($PSCmdlet.ShouldProcess($target, 'Remove file')) {
+                Remove-Item -LiteralPath $target -Force -Confirm:$false
+            }
+        }
+        if ($Purge) {
+            if ($logsExists -and $PSCmdlet.ShouldProcess($logsDir, 'Remove logs directory')) {
+                Remove-Item -LiteralPath $logsDir -Recurse -Force -Confirm:$false
+            }
+            if (-not $WhatIfPreference) {
+                if ((Test-Path -LiteralPath $dest) -and @(Get-ChildItem -LiteralPath $dest -Force).Count -eq 0) {
+                    if ($PSCmdlet.ShouldProcess($dest, 'Remove empty instance directory')) {
+                        Remove-Item -LiteralPath $dest -Force -Confirm:$false
+                    }
+                } elseif (Test-Path -LiteralPath $dest) {
+                    Write-Warning -WarningAction Continue ('Preserved non-empty directory (unexpected files remain): ' + (Format-DiagnosticPath $dest))
+                }
+            } else {
+                $remaining = @(Get-ChildItem -LiteralPath $dest -Force | Where-Object {
+                    $_.FullName -notin $filesToRemove -and (-not $logsExists -or $_.FullName -ne $logsDir)
+                })
+                if ($remaining.Count -eq 0) {
+                    $null = $PSCmdlet.ShouldProcess($dest, 'Remove empty instance directory')
+                }
+            }
+        }
+        if (-not $WhatIfPreference) {
+            if ($Purge) { Write-Output ('Uninstalled and purged instance ' + $Instance + '.') }
+            else { Write-Output ('Uninstalled instance ' + $Instance + ' (configuration and logs preserved in ' + (Format-DiagnosticPath $dest) + ').') }
+        }
+    } finally {
+        $mutex.ReleaseMutex()
+        $mutex.Dispose()
+    }
+    return
+}
 Assert-SafePath $MQPath 'MQPath'
 $sid = (New-Object Security.Principal.NTAccount($ServiceAccount)).Translate([Security.Principal.SecurityIdentifier]).Value
 if ($sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { throw 'Use a dedicated service account with MQ permissions' }
 if ($PasswordFile) { Assert-PrivateFile $PasswordFile $sid }
 $mqDll = Join-Path $MQPath 'bin64\mqm.dll'
 if (-not (Test-Path -LiteralPath $mqDll)) { throw ('Existing MQ 64-bit runtime missing: ' + (Format-DiagnosticPath $mqDll)) }
-$dest = Join-Path $InstallRoot $Instance
-Assert-SafePath $dest 'instance directory'
-Assert-TrustedParent $dest
-$name = 'mq-exporter-' + $Instance
-$identityPath = Join-Path $dest 'identity.json'
 $identity = [ordered]@{qmgr=$QueueManager;port=$identityPort;account=$ServiceAccount;mq=$MQPath;mode=$Mode;channel=$Channel;connName=$ConnectionName;ccdt=$CCDT}
 if ($Exporter -eq 'otel') { $identity.exporter = 'otel'; $identity.endpoint = $OTLPEndpoint; $identity.insecure = [bool]$OTLPInsecure }
 $identityText = $identity | ConvertTo-Json -Compress

@@ -268,37 +268,40 @@ See [installation safety](safety.md) for backup and filesystem behaviour.
 
 ## Remove one archive instance
 
-These steps remove one service installed by `install.sh`. For an RPM installation,
-see [RPM installation](rpm.md). Do not run an installer or updater at the same time.
+Use `install.sh --uninstall` to remove one service installed by `install.sh`.
+For an RPM installation, see [RPM installation](rpm.md). Do not run an
+installer or updater at the same time.
 
-1. This example uses instance `qm1` and the default installation root. Substitute
-   your instance label and root if they differ. Run `sudo systemctl cat mq-exporter-qm1.service`
-   and check that the unit comes from `/etc/systemd/system/mq-exporter-qm1.service`
-   and its `ExecStart` points into the instance directory you intend to retire.
-   Do not continue if the paths do not match.
-2. Stop the service, disable it at boot and move its unit file and instance
-   directory to a private backup outside any installation root. If you added
-   drop-ins for this exact unit, back them up and remove them from systemd's
-   unit paths before the reload. Leave shared drop-ins alone.
+1. Preview the planned removals without changing the host. Substitute your
+   instance label and `--root` if they differ from the defaults:
 
    ```bash
-   unit=mq-exporter-qm1.service
-   instance_dir=/opt/mq-exporter/qm1
-   backup=$(sudo mktemp -d /opt/mq-exporter-retired.XXXXXXXX) &&
-     sudo systemctl stop "$unit" &&
-     sudo systemctl disable "$unit" &&
-     sudo mv "/etc/systemd/system/$unit" "$backup/" &&
-     sudo systemctl daemon-reload &&
-     sudo mv "$instance_dir" "$backup/" &&
-     printf 'Backup: %s\n' "$backup"
+   sudo bash install.sh --uninstall --instance qm1 --dry-run
    ```
+
+2. Run the uninstall without `--dry-run`. You do not need `--version`,
+   `--qmgr`, `--service-user`, IBM MQ or the service account to still be
+   present:
+
+   ```bash
+   sudo bash install.sh --uninstall --instance qm1
+   ```
+
+   The installer acquires the host and root locks, verifies ownership through
+   `identity` and the unit's `ExecStart`, stops and disables
+   `mq-exporter-qm1.service`, removes `/etc/systemd/system/mq-exporter-qm1.service`,
+   reloads systemd and deletes the installed binaries and state files
+   (`identity`, `port`, `variant`, `release`). It refuses unmanaged units,
+   RPM-owned `@` units and units with an `ExecStart` drop-in.
+
+   By default, `config.json`, `.bak-*` backup files and any administrator unit
+   drop-ins remain on disk. Removing `port` and `identity` frees the port so a
+   new archive or RPM instance can reuse it. Add `--purge` to also delete
+   `config.json`, `.bak-*` backup files and the empty instance directory.
 
 3. Check that `systemctl status mq-exporter-qm1.service` reports the unit as not
    found. For Prometheus, check that the old port has no listener, for example
    with `sudo ss -ltnp 'sport = :9157'`. OTel has no scrape listener to check.
 
-The backup preserves `config.json` and the other instance files. Keep it outside
-any installation root: the installer treats an instance's `port` file in that
-root as a reservation even when the service is stopped. Once the instance is
-out of the root and the listener is gone, a new instance can use the port.
-These steps do not remove IBM MQ, service accounts or other instances.
+Uninstallation does not remove IBM MQ, service accounts, firewall rules or other
+instances.

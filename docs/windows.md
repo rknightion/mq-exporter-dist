@@ -109,51 +109,40 @@ Live local-bindings and authenticated client tests also passed with the MQ
 
 ## Remove one archive instance
 
-Use elevated, 64-bit Windows PowerShell 5.1. Do not run the installer at the
-same time.
+Use elevated, 64-bit Windows PowerShell 5.1. Do not run another installer at
+the same time.
 
-1. This example uses instance `qm1` and the default installation root. Substitute
-   your instance label and root if they differ. Run `sc.exe qc mq-exporter-qm1`
-   and check that `BINARY_PATH_NAME` points to `mq-service.exe` in the instance
-   directory you intend to retire. Do not continue if the paths do not match.
-2. Stop the service and remove its registration. Use `sc.exe`, not the `sc`
-   PowerShell alias.
+1. Preview the planned removals without changing the host. Substitute your
+   instance label and `-InstallRoot` if they differ from the defaults:
 
    ```powershell
-   $name = 'mq-exporter-qm1'
-   $service = Get-Service -Name $name -ErrorAction Stop
-   try {
-       if ($service.Status -ne 'Stopped') {
-           Stop-Service -InputObject $service -ErrorAction Stop
-           $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
-       }
-   } finally {
-       $service.Dispose()
-   }
-   sc.exe delete $name
-   if ($LASTEXITCODE -ne 0) { throw 'Service deletion failed' }
+   .\install.ps1 -Uninstall -Instance qm1 -WhatIf
    ```
+
+2. Run the uninstall without `-WhatIf`. You do not need `-Version`,
+   `-QueueManager`, `-ServiceAccount`, IBM MQ or the service account to still
+   be present:
+
+   ```powershell
+   .\install.ps1 -Uninstall -Instance qm1
+   ```
+
+   The installer acquires the installer mutex, verifies ownership through
+   `identity.json` and the service's `PathName`, stops and deletes Windows
+   service `mq-exporter-qm1`, and removes the installed binaries and
+   `identity.json`. It refuses unmanaged services without changing the host.
+
+   By default, `config.json`, `.bak-*` backup files and `logs` remain in the
+   instance directory. Removing `identity.json` releases the recorded
+   Prometheus port for reuse. Add `-Purge` to also delete `config.json`,
+   `.bak-*` backup files, `logs` and the empty instance directory.
 
 3. Run `sc.exe query mq-exporter-qm1`. Error 1060 confirms the service no longer
    exists. If deletion is pending, close any Services consoles or other tools
-   holding the service open and check again before continuing.
-4. Move the whole instance directory to a new backup path. Use a trusted parent
-   on the same NTFS volume, outside any installation root, so the directory
-   keeps its existing access controls.
+   holding the service open and check again before reusing the name. For
+   Prometheus, verify that no listener remains on the old port with
+   `Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 9157`.
+   OTel has no scrape listener to check.
 
-   ```powershell
-   $instanceDir = 'C:\Program Files\mq-exporter\qm1'
-   $backup = Join-Path 'C:\Program Files' ('mq-exporter-retired-' + [guid]::NewGuid())
-   Move-Item -LiteralPath $instanceDir -Destination $backup -ErrorAction Stop
-   $backup
-   ```
-
-The backup preserves `config.json`, logs and the other instance files. Do not
-store it in a subdirectory of an installation root: the installer searches
-recursively for `identity.json` and reserves its recorded Prometheus port even
-when the service is gone. For Prometheus, verify that no listener remains on the
-old port, for example with
-`Get-NetTCPConnection -State Listen | Where-Object LocalPort -eq 9157`.
-Once the instance is out of the root and the listener is gone, a new instance can
-use the port. OTel has no scrape listener to check. These steps do not remove IBM MQ,
-service accounts or other instances.
+Uninstallation does not remove IBM MQ, service accounts, firewall rules or other
+instances.

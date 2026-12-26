@@ -158,11 +158,31 @@ Assert-Retry otel
 Write-Output 'PASS: separate OTel offline installation and actual upstream reader'
 # Removal deliberately keeps binaries, logs and configuration for recovery.
 if ($KeepServices) { Write-Output 'PASS: installation cycle through service start/retry; services retained for reboot validation. Removal not run.'; return }
-foreach ($instance in @('qm1','qm2','otel')) {
-    Stop-Instance $instance
-    & sc.exe delete ('mq-exporter-' + $instance)
-    if ($LASTEXITCODE -ne 0) { throw 'Service removal failed' }
-    Assert-True (-not (Get-Service ('mq-exporter-' + $instance) -ErrorAction SilentlyContinue)) 'Service still registered'
-    Assert-True (Test-Path (Join-Path $root ($instance + '\config.json'))) 'Removal lost configuration'
+$unmanagedService = New-Service -Name 'mq-exporter-unmanaged' -BinaryPathName 'C:\Windows\System32\cmd.exe /c exit 0' -StartupType Manual
+try {
+    Assert-Rejected { & $installer -Uninstall -Instance 'unmanaged' -InstallRoot $root } '*not managed*'
+    Assert-True ($null -ne (Get-Service 'mq-exporter-unmanaged' -ErrorAction SilentlyContinue)) 'Unmanaged service was modified'
+} finally {
+    if ($unmanagedService) { $unmanagedService.Dispose() }
+    & sc.exe delete 'mq-exporter-unmanaged' | Out-Null
 }
-Write-Output 'PASS: Server Core 2019 offline install/upgrade/start/retry/stop/service removal cycle. No live MQ, reboot or full-server acceptance claimed.'
+& $installer -Uninstall -Instance 'qm1' -InstallRoot $root -WhatIf
+Assert-True ((Get-Service 'mq-exporter-qm1').Status -eq 'Running') 'WhatIf stopped service'
+Assert-True ((Test-Path (Join-Path $dest 'identity.json')) -and (Test-Path (Join-Path $dest 'mq_prometheus.exe'))) 'WhatIf removed files'
+& $installer -Uninstall -Instance 'qm1' -InstallRoot $root
+Assert-True (-not (Get-Service 'mq-exporter-qm1' -ErrorAction SilentlyContinue)) 'Service still registered'
+$children = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dest + '\',[StringComparison]::OrdinalIgnoreCase) })
+Assert-True ($children.Count -eq 0) 'Service child survived uninstall'
+Assert-True (-not (Test-Path (Join-Path $dest 'identity.json')) -and -not (Test-Path (Join-Path $dest 'mq_prometheus.exe'))) 'Binaries or identity survived uninstall'
+Assert-True ((Test-Path $config) -and (Test-Path (Join-Path $dest 'logs\exporter.log'))) 'Uninstall lost configuration or logs'
+Assert-True (@(Get-ChildItem -LiteralPath $dest -Filter 'mq_prometheus.exe.bak-*').Count -ge 1) 'Uninstall lost backup executable'
+[IO.File]::WriteAllText($sum, "d83fc837dc971a1e16f72b8c63bb5482714633f83983026fd3ef4bbc04a0d897  mq-exporter-dist-v0.1.0-rc.3-windows-amd64.zip`n",$utf8)
+$reused = $common.Clone(); $reused.Instance = 'qm3'; $reused.QueueManager = 'QM3'; $reused.Port = 9157
+& $installer @reused @upgrade
+Assert-Retry qm3
+foreach ($instance in @('qm2','qm3','otel')) {
+    & $installer -Uninstall -Instance $instance -InstallRoot $root -Purge
+    Assert-True (-not (Get-Service ('mq-exporter-' + $instance) -ErrorAction SilentlyContinue)) 'Service still registered after purge'
+    Assert-True (-not (Test-Path (Join-Path $root $instance))) 'Instance directory survived purge'
+}
+Write-Output 'PASS: Server Core 2019 offline install/upgrade/start/retry/uninstall/purge cycle. No live MQ, reboot or full-server acceptance claimed.'

@@ -68,6 +68,16 @@ retry qm2 10
 bash "$input/otel/install.sh" "${args[@]}" --version v0.1.0-rc.3 --instance otel --qmgr QM1 --exporter otel --otlp-endpoint https://otel.example.com:4318 --archive "$input/otel-linux.tar.gz" --checksums "$input/SHA256SUMS"
 retry otel 1
 [[ $(stat -c '%a:%U' "$root/otel/config.json") == 600:mqmon ]]
+bash "$input/prometheus/install.sh" "${args[@]}" "${upgrade[@]}" --instance qm3 --qmgr QM3 --port 9159
+retry qm3 10
+bash "$input/prometheus/install.sh" --root "$root" --uninstall --instance qm3 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm3.service && -f "$root/qm3/identity" ]]
+bash "$input/prometheus/install.sh" --root "$root" --uninstall --instance qm3
+[[ ! -e /etc/systemd/system/mq-exporter-qm3.service && ! -e "$root/qm3/port" && -f "$root/qm3/config.json" ]]
+bash "$input/prometheus/install.sh" "${args[@]}" "${upgrade[@]}" --instance qm3 --qmgr QM3 --port 9159
+retry qm3 10
+bash "$input/prometheus/install.sh" --root "$root" --uninstall --instance qm3 --purge
+[[ ! -e /etc/systemd/system/mq-exporter-qm3.service && ! -e "$root/qm3" ]]
 for instance in qm1 qm2 otel; do
   stop_instance "$instance"
   systemctl start "mq-exporter-$instance.service"
