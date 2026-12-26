@@ -1,9 +1,7 @@
 """Pinned build orchestration. Python is never required on target machines."""
 
 import argparse
-import gzip
 import hashlib
-import io
 import json
 import os
 import re
@@ -14,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import archives
 import versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,28 +49,33 @@ def download(url, target, sha):
         env = os.environ.copy()
         if os.name != "nt" and Path("/usr/lib64").is_dir():
             env["LD_LIBRARY_PATH"] = "/usr/lib64:/lib64"
-        subprocess.run(
-            [
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--retry",
-                "3",
-                "--max-time",
-                "900",
-                "-o",
-                str(target),
-                url,
-            ],
-            check=True,
-            env=env,
-        )
+        args = [
+            "curl",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "30",
+            "--retry",
+            "3",
+            "--retry-all-errors",
+            "--retry-delay",
+            "5",
+            "--max-time",
+            "900",
+        ]
+        if os.name == "nt":
+            # Let Schannel tolerate unavailable revocation servers, not invalid certificates.
+            args.append("--ssl-revoke-best-effort")
+        try:
+            subprocess.run([*args, "-o", str(target), url], check=True, env=env)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise RuntimeError(f"download failed for {target.name}; re-run the failed job") from exc
     if digest(target) != sha:
         raise RuntimeError("build input checksum mismatch; retain failed input for inspection")
 
@@ -171,9 +175,7 @@ def sbom(source, version, platform, exporter="prometheus", variant="native", pat
                         ]
                     }
                 components.append(component)
-    name = "mq-exporter-dist" if exporter == "prometheus" else "mq-otel-dist"
-    if variant == "custom":
-        name += "-custom"
+    name = archives.product_name(exporter, variant)
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -199,10 +201,7 @@ def package(
     # Exact allowlist: never package the SDK, source cache, environment or raw logs.
     windows = platform == "windows-amd64"
     ext = ".exe" if windows else ""
-    binary = "mq_prometheus_custom" if variant == "custom" else "mq_" + exporter
-    prefix = "mq-exporter-dist" if exporter == "prometheus" else "mq-otel-dist"
-    if variant == "custom":
-        prefix += "-custom"
+    binary = archives.exporter_binary(exporter, variant)
     payload = {
         n + ext: (output / (n + ext)).read_bytes() for n in [binary, "mq-config-check", "mq-dist"]
     }
@@ -228,13 +227,7 @@ def package(
             raise RuntimeError(
                 "install/update.sh is missing; it must exist before packaging Linux archives"
             )
-        update_content = update_sh.read_text()
-        if "exporter=prometheus # package default" in update_content:
-            update_content = update_content.replace(
-                "exporter=prometheus # package default",
-                "exporter=" + exporter + " # package default",
-            )
-        payload["update.sh"] = update_content.encode()
+        payload["update.sh"] = update_sh.read_bytes()
         payload["known-releases.json"] = (ROOT / "build/known-releases.json").read_bytes()
     payload["LICENSE"] = (ROOT / "LICENSE").read_bytes()
     payload["THIRD-PARTY-NOTICES.txt"] = notices(source).encode()
@@ -277,44 +270,10 @@ def package(
     payload["build-metadata.json"] = json.dumps(metadata, indent=2, sort_keys=True).encode()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    name = prefix + "-" + version + "-" + platform + (".zip" if windows else ".tar.gz")
-    target = dist / name
+    target = dist / archives.archive_name(version, platform, exporter, variant)
     if target.exists():
         raise RuntimeError("output already exists; archive it before rebuilding")
-    if windows:
-        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-            for n, b in sorted(payload.items()):
-                info = zipfile.ZipInfo(n, (2026, 1, 1, 0, 0, 0))
-                info.external_attr = 0o100644 << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                z.writestr(info, b)
-    else:
-        with (
-            target.open("wb") as f,
-            gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as g,
-            tarfile.open(fileobj=g, mode="w", format=tarfile.USTAR_FORMAT) as t,
-        ):
-            for n, b in sorted(payload.items()):
-                info = tarfile.TarInfo(n)
-                info.size = len(b)
-                info.mode = (
-                    0o755
-                    if n
-                    in [
-                        binary,
-                        "mq-config-check",
-                        "mq-dist",
-                        "install.sh",
-                        "diagnose.sh",
-                        "update.sh",
-                    ]
-                    else 0o644
-                )
-                t.addfile(info, io.BytesIO(b))
-    (dist / (name + ".sha256")).write_text(digest(target) + "  " + name + "\n")
-    (dist / (name + ".metadata.json")).write_bytes(payload["build-metadata.json"])
-    (dist / (name + ".sbom.cdx.json")).write_bytes(payload["sbom.cdx.json"])
-    print(name + " sha256=" + digest(target))
+    archives.write_archive(target, payload, platform, binary)
     return target
 
 

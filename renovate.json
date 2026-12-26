@@ -7,6 +7,12 @@
     "matchPackageNames": ["almalinux"],
     "allowedVersions": "<10"
   }, {
+    "matchDatasources": ["docker"],
+    "matchPackageNames": ["registry.access.redhat.com/ubi8/ubi"],
+    "matchFileNames": ["build/linux.Dockerfile", "build/inputs.json"],
+    "matchUpdateTypes": ["digest"],
+    "groupName": "Linux build image"
+  }, {
     "matchDatasources": ["rpm"],
     "matchPackageNames": ["rpm-build"],
     "registryUrls": ["https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi8/8/x86_64/appstream/os/repodata/"],
@@ -26,5 +32,10 @@
     "customType": "regex",
     "managerFilePatterns": ["/^justfile$/"],
     "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\w+ := \"v?(?<currentValue>[^\"]+)\""]
+  }, {
+    "customType": "regex",
+    "managerFilePatterns": ["/^build\\/inputs\\.json$/"],
+    "datasourceTemplate": "docker",
+    "matchStrings": ["\"linux_image\"\\s*:\\s*\"(?<depName>[^\"\\s:@]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""]
   }]
 }

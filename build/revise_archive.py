@@ -1,7 +1,6 @@
 """Revise distribution packaging while retaining an accepted release's executables."""
 
 import argparse
-import gzip
 import hashlib
 import io
 import json
@@ -11,6 +10,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+import archives
 import versions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,40 +76,6 @@ def members(archive, platform):
     return payload
 
 
-def archive_bytes(payload, platform, binary):
-    output = io.BytesIO()
-    if platform == "windows-amd64":
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
-            for name, data in sorted(payload.items()):
-                entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-                entry.external_attr = 0o100644 << 16
-                entry.compress_type = zipfile.ZIP_DEFLATED
-                target.writestr(entry, data)
-    else:
-        with (
-            gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed,
-            tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as target,
-        ):
-            for name, data in sorted(payload.items()):
-                entry = tarfile.TarInfo(name)
-                entry.size = len(data)
-                entry.mode = (
-                    0o755
-                    if name
-                    in (
-                        binary,
-                        "mq-config-check",
-                        "mq-dist",
-                        "install.sh",
-                        "diagnose.sh",
-                        "update.sh",
-                    )
-                    else 0o644
-                )
-                target.addfile(entry, io.BytesIO(data))
-    return output.getvalue()
-
-
 def revise(version, source_version, platform, exporter):
     target_version = versions.parse(version)
     base_version = versions.parse(source_version)
@@ -125,14 +91,8 @@ def revise(version, source_version, platform, exporter):
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
         raise ValueError("commit and review distribution changes before revising release bytes")
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    prefix = "mq-otel-dist" if exporter == "otel" else "mq-exporter-dist"
-    binary = "mq_otel" if exporter == "otel" else "mq_prometheus"
-    if target_version.track == "custom":
-        prefix += "-custom"
-        binary = "mq_prometheus_custom"
-    extension = ".zip" if platform == "windows-amd64" else ".tar.gz"
-    source_name = f"{prefix}-{source_version}-{platform}{extension}"
-    target_name = f"{prefix}-{version}-{platform}{extension}"
+    source_name = archives.archive_name(source_version, platform, exporter, base_version.track)
+    target_name = archives.archive_name(version, platform, exporter, target_version.track)
     sums = download(source_version, "SHA256SUMS").decode().splitlines()
     expected = [
         line.split()[0]
@@ -192,14 +152,9 @@ def revise(version, source_version, platform, exporter):
     target = output / target_name
     if target.exists():
         raise ValueError("target archive already exists")
-    data = archive_bytes(payload, platform, binary)
-    target.write_bytes(data)
-    (output / (target_name + ".sha256")).write_bytes(
-        (digest(data) + "  " + target_name + "\n").encode()
+    archives.write_archive(
+        target, payload, platform, archives.exporter_binary(exporter, target_version.track)
     )
-    (output / (target_name + ".metadata.json")).write_bytes(payload["build-metadata.json"])
-    (output / (target_name + ".sbom.cdx.json")).write_bytes(payload["sbom.cdx.json"])
-    print(target_name + " sha256=" + digest(data))
 
 
 def main():
