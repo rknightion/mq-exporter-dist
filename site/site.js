@@ -15,10 +15,32 @@
   if (matchMedia('(max-width: 760px)').matches) document.querySelector('.guide-menu').open = false;
   // Put wide tables and command examples in the tab order only when they scroll.
   const scrollable = document.querySelectorAll('main pre, main table');
+  const codeLabels = new WeakMap();
+  let currentHeading = '';
+  for (const node of document.querySelectorAll('main h1, main h2, main h3, main h4, main h5, main h6, main pre')) {
+    if (node.tagName === 'PRE') {
+      codeLabels.set(node, currentHeading ? `Code example: ${currentHeading}` : 'Code example');
+      continue;
+    }
+    const clone = node.cloneNode(true);
+    for (const link of clone.querySelectorAll('.headerlink')) link.remove();
+    currentHeading = clone.textContent.trim();
+  }
   function updateTabOrder() {
     for (const block of scrollable) {
-      if (block.scrollWidth > block.clientWidth) block.tabIndex = 0;
-      else block.removeAttribute('tabindex');
+      if (block.scrollWidth > block.clientWidth) {
+        block.tabIndex = 0;
+        if (block.tagName === 'PRE') {
+          block.setAttribute('role', 'group');
+          block.setAttribute('aria-label', codeLabels.get(block) || 'Code example');
+        }
+      } else {
+        block.removeAttribute('tabindex');
+        if (block.tagName === 'PRE') {
+          block.removeAttribute('role');
+          block.removeAttribute('aria-label');
+        }
+      }
     }
   }
   document.fonts.ready.then(updateTabOrder);
