@@ -43,19 +43,26 @@
       });
       const data = await index;
       if (current !== request) return;
-      const matches = data.docs.filter(doc => terms.every(term =>
-        (doc.title + ' ' + doc.text).toLowerCase().includes(term))).slice(0, 8);
-      status.textContent = matches.length ? 'Matching sections' : 'No matches. Try a shorter search.';
-      for (const doc of matches) {
-        const link = document.createElement('a');
-        const target = new URL(doc.location, new URL(search.dataset.root, location.href));
+      const limit = 8;
+      const base = new URL(search.dataset.root, location.href);
+      let total = 0;
+      for (const doc of data.docs) {
+        const text = (doc.title + ' ' + doc.text).toLowerCase();
+        if (!terms.every(term => text.includes(term))) continue;
+        const target = new URL(doc.location, base);
         if (target.origin !== location.origin) continue;
+        total += 1;
+        if (total > limit) continue;
+        const link = document.createElement('a');
         link.href = target.href;
         link.textContent = doc.title;
         const item = document.createElement('li');
         item.append(link);
         results.append(item);
       }
+      if (!total) status.textContent = 'No matches. Try a shorter search.';
+      else if (total > limit) status.textContent = `Showing ${limit} of ${total} matches.`;
+      else status.textContent = `${total} ${total === 1 ? 'match' : 'matches'}.`;
     } catch {
       index = undefined;
       if (current === request) status.textContent = 'Search is unavailable. Use the documentation menu.';

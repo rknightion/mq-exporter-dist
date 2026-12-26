@@ -15,7 +15,7 @@ headers or access to Go module registries is needed on the target server.
 
 ## Choose your exporter
 
-| | Prometheus | OpenTelemetry |
+| Feature | Prometheus | OpenTelemetry |
 |---|---|---|
 | Collector | `mq_prometheus` | `mq_otel` |
 | Delivery | Prometheus or Grafana Alloy scrapes an HTTP `/metrics` endpoint | Pushes metrics to an OTLP/gRPC or OTLP/HTTP receiver |
