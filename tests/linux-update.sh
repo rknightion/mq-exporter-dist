@@ -42,7 +42,7 @@ repack() {
   (cd "$work" && sha256sum "$name" >> SHA256SUMS)
 }
 repack prometheus v6.0.0-1 "$fake"; repack prometheus v6.0.0-2 "$fake"
-repack otel v6.0.0-1 "$fake"; repack otel v6.0.0-2 "$fake"
+repack otel v6.0.0 "$fake"; repack otel v6.0.0-1 "$fake"; repack otel v6.0.0-2 "$fake"
 repack custom v6.0.0-custom-1 "$fake"; repack custom v6.0.0-custom-2 "$fake"
 repack custom v6.0.0-custom-3 "$fake_bad"
 sums=$work/SHA256SUMS
@@ -53,11 +53,35 @@ install_instance() {
   [[ $kind != otel ]] || extra=(--exporter otel --otlp-endpoint https://otel.example.com:4318)
   bash "$work/src/install.sh" --version "$version" --archive "$(asset "$kind" "$version")" --checksums "$sums" --service-user mqmon --no-start "${extra[@]}" "$@" > /dev/null
 }
+release() { head -n 1 "$1/release"; }
+expect_exit() { local want=$1; shift; set +e; "$@" > "$work/out" 2>&1; local got=$?; set -e; [[ $got == "$want" ]] || { cat "$work/out"; fail "expected exit $want, got $got: $*"; }; }
+
+# Exercise an OTel-only host before installing any Prometheus instances.
+install_instance otel v6.0.0 --instance qm5 --qmgr QM5 --root /srv/mqx
+# update.sh sets its own PATH. Shadow curl inside the disposable container.
+test ! -e /usr/sbin/curl
+cat > /usr/sbin/curl <<'EOF'
+#!/usr/bin/env bash
+printf 'unexpected curl on OTel-only offline host\n' >&2
+touch /var/lib/update-test/curl-called
+exit 7
+EOF
+chmod 755 /usr/sbin/curl
+otel_update() { bash "$work/src/update.sh" --native-version v6.0.0-1 \
+  --otel-archive "$(asset otel v6.0.0-1)" --otel-checksums "$sums" --root /srv/mqx "$@"; }
+expect_exit 0 otel_update --dry-run
+grep -q '^qm5 .*otel .*v6\.0\.0 .*v6\.0\.0-1 .*update$' "$work/out" || { cat "$work/out"; fail 'offline OTel update not planned'; }
+[[ $(release /srv/mqx/qm5) == v6.0.0 ]] || fail 'offline OTel dry run changed release'
+expect_exit 0 otel_update
+[[ $(release /srv/mqx/qm5) == v6.0.0-1 ]] || fail 'offline OTel release not updated'
+[[ ! -e $work/curl-called ]] || fail 'offline OTel run attempted a download'
+rm /usr/sbin/curl
+pass 'OTel-only dry run and update work offline with only the OTel archive'
+
 install_instance prometheus v6.0.0-1 --instance qm1 --qmgr QM1 --port 9157
 install_instance custom v6.0.0-custom-1 --instance qm2 --qmgr QM2 --port 9158
 install_instance custom v6.0.0-custom-1 --instance qm3 --qmgr QM3 --port 9159 --root '/srv/mq x'
 install_instance prometheus v6.0.0-1 --instance qm4 --qmgr QM4 --port 9160 --root /srv/mqx
-install_instance otel v6.0.0-1 --instance qm5 --qmgr QM5 --root /srv/mqx
 install_instance prometheus v6.0.0-1 --instance qm6 --qmgr QM6 --port 9161 --root /srv/mqx
 # qm1 has the on-disk layout of a v6.0.0 install: no variant or release record.
 rm /opt/mq-exporter/qm1/variant /opt/mq-exporter/qm1/release
@@ -81,12 +105,10 @@ fingerprint() {
 }
 config_fingerprint() { local d; for d in "${dests[@]}"; do sha256sum "$d/config.json" "$d/identity" "$d/port"; done; }
 pid() { systemctl show "mq-exporter-$1.service" -p MainPID --value; }
-release() { head -n 1 "$1/release"; }
 update() { bash "$work/src/update.sh" --native-archive "$(asset prometheus "$1")" --native-checksums "$sums" --native-version "$1" \
   --otel-archive "$(asset otel "$1")" --otel-checksums "$sums" \
   --custom-archive "$(asset custom "$2")" --custom-checksums "$sums" --custom-version "$2" \
   --root /srv/mqx --root '/srv/mq x' --settle 1 --health-timeout 15 "${@:3}"; }
-expect_exit() { local want=$1; shift; set +e; "$@" > "$work/out" 2>&1; local got=$?; set -e; [[ $got == "$want" ]] || { cat "$work/out"; fail "expected exit $want, got $got: $*"; }; }
 
 before=$(fingerprint); configs=$(config_fingerprint)
 expect_exit 0 update v6.0.0-2 v6.0.0-custom-2 --dry-run
