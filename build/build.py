@@ -227,13 +227,7 @@ def package(
             raise RuntimeError(
                 "install/update.sh is missing; it must exist before packaging Linux archives"
             )
-        update_content = update_sh.read_text()
-        if "exporter=prometheus # package default" in update_content:
-            update_content = update_content.replace(
-                "exporter=prometheus # package default",
-                "exporter=" + exporter + " # package default",
-            )
-        payload["update.sh"] = update_content.encode()
+        payload["update.sh"] = update_sh.read_bytes()
         payload["known-releases.json"] = (ROOT / "build/known-releases.json").read_bytes()
     payload["LICENSE"] = (ROOT / "LICENSE").read_bytes()
     payload["THIRD-PARTY-NOTICES.txt"] = notices(source).encode()
