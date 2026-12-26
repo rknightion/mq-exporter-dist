@@ -126,9 +126,10 @@ button, .button {
   font: inherit;
 }
 .search input::placeholder { color: var(--color-fg-muted); }
-#search-status { font-size: var(--font-size-sm); margin: var(--space-2) 0 0; }
+#search-status { font-size: var(--font-size-sm); margin: 0; }
+#search-status:not(:empty) { margin-top: var(--space-2); }
 #search-results { padding-left: var(--space-4); font-size: var(--font-size-sm); }
-#search-results:empty, #search-status:empty { display: none; }
+#search-results:empty { display: none; }
 .page-toc { border-left: 1px solid var(--color-border-default); }
 .page-toc a { font-size: var(--font-size-sm); }
 
