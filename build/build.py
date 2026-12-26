@@ -50,28 +50,33 @@ def download(url, target, sha):
         env = os.environ.copy()
         if os.name != "nt" and Path("/usr/lib64").is_dir():
             env["LD_LIBRARY_PATH"] = "/usr/lib64:/lib64"
-        subprocess.run(
-            [
-                "curl",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--retry",
-                "3",
-                "--max-time",
-                "900",
-                "-o",
-                str(target),
-                url,
-            ],
-            check=True,
-            env=env,
-        )
+        args = [
+            "curl",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "30",
+            "--retry",
+            "3",
+            "--retry-all-errors",
+            "--retry-delay",
+            "5",
+            "--max-time",
+            "900",
+        ]
+        if os.name == "nt":
+            # Let Schannel tolerate unavailable revocation servers, not invalid certificates.
+            args.append("--ssl-revoke-best-effort")
+        try:
+            subprocess.run([*args, "-o", str(target), url], check=True, env=env)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise RuntimeError(f"download failed for {target.name}; re-run the failed job") from exc
     if digest(target) != sha:
         raise RuntimeError("build input checksum mismatch; retain failed input for inspection")
 
