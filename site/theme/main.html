@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if page and page.title %}{{ page.title|e }} · {% endif %}MQ exporters</title>
+  <title>{% block title %}{% if page and page.title %}{{ page.title|e }} · {% endif %}MQ exporters{% endblock %}</title>
   <meta name="description" content="{{ config.site_description|e }}">
   {% if page and page.canonical_url %}<link rel="canonical" href="{{ page.canonical_url|e }}">{% endif %}
   <link rel="icon" href="{{ 'assets/brand/mark.svg'|url }}">
@@ -53,12 +53,12 @@
         {% if page.previous_page %}<a href="{{ page.previous_page.url|url }}">← {{ page.previous_page.title|e }}</a>{% endif %}
         {% if page.next_page %}<a href="{{ page.next_page.url|url }}">{{ page.next_page.title|e }} →</a>{% endif %}
       </nav>{% endif %}
-      <footer>Community-contributed. Not affiliated with IBM or Grafana Labs. Provided without warranty.<br>
-        Collector source: <a href="https://github.com/ibm-messaging/mq-metric-samples">IBM MQ metric samples</a>.</footer>
     </main>
     {% if page and page.toc %}<aside class="page-toc" aria-label="Page outline"><nav aria-label="On this page"><span class="nav-label">On this page</span>
       {% for heading in page.toc %}{% for section in heading.children %}<a href="{{ section.url }}">{{ section.title|e }}</a>{% endfor %}{% endfor %}
     </nav></aside>{% endif %}
+    <footer>Community-contributed. Not affiliated with IBM or Grafana Labs. Provided without warranty.<br>
+      Collector source: <a href="https://github.com/ibm-messaging/mq-metric-samples">IBM MQ metric samples</a>.</footer>
   </div>
 </body>
 </html>
