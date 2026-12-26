@@ -75,6 +75,11 @@ class Packages(unittest.TestCase):
                     self.assertIn("mq_" + exporter, names)
                     self.assertNotIn("mq_" + other, names)
                     self.assertIn("update.sh", names)
+                    self.assertEqual(
+                        _read_member(payload, "update.sh"),
+                        (root / "install/update.sh").read_bytes(),
+                    )
+                    self.assertEqual(payload.getmember("update.sh").mode, 0o755)
                     self.assertIn("known-releases.json", names)
                     self.assertEqual(len(names), LINUX_MEMBER_COUNT)
                     self.assertEqual(sorted(names), sorted(set(names)))
@@ -111,6 +116,29 @@ class Packages(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode == 0, success, result.stderr.decode())
                 archive.unlink()
+
+    def test_linux_archive_copies_updater_verbatim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, source, output = _synthetic_root(tmp)
+            updater = b"#!/bin/sh\n# exporter=prometheus # package default\r\n"
+            (root / "install/update.sh").write_bytes(updater)
+            with patch.object(build, "ROOT", root):
+                archive = build.package(
+                    source, output, "v0.1.0-rc.9", "linux-amd64", "a" * 40, {}, "otel"
+                )
+            with tarfile.open(archive) as payload:
+                self.assertEqual(_read_member(payload, "update.sh"), updater)
+                self.assertEqual(payload.getmember("update.sh").mode, 0o755)
+
+    def test_linux_archive_requires_updater(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, source, output = _synthetic_root(tmp)
+            (root / "install/update.sh").unlink()
+            with (
+                patch.object(build, "ROOT", root),
+                self.assertRaisesRegex(RuntimeError, r"install/update\.sh is missing"),
+            ):
+                build.package(source, output, "v0.1.0-rc.9", "linux-amd64", "a" * 40, {})
 
     def test_windows_archive_does_not_gain_update_files(self):
         with tempfile.TemporaryDirectory() as tmp:
