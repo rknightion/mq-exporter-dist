@@ -84,6 +84,13 @@ printf 'int fixture(void); int main(void) { return fixture(); }\n' |
 expect_failure bash "$installer" --version "$version" --archive "/tmp/$name" --checksums /tmp/smoke.SHA256SUMS --service-user mqmon --instance qm1 --qmgr QM1 "${extra[@]}"
 grep -Fq 'exporter load/smoke check failed' /tmp/expected-failure.log
 grep -Fq 'libmq_installer_fixture.so' /tmp/expected-failure.log || { printf 'Loader failure omitted the missing shared library\n' >&2; exit 1; }
+printf x > /opt/mqm/lib64/libmq_installer_fixture.so
+expect_failure bash "$installer" --version "$version" --archive "/tmp/$name" --checksums /tmp/smoke.SHA256SUMS --service-user mqmon --instance qm1 --qmgr QM1 "${extra[@]}"
+rm /opt/mqm/lib64/libmq_installer_fixture.so
+grep -Fq 'libmq_installer_fixture.so: file too short' /tmp/expected-failure.log
+if grep -Fq '/opt/mqm/lib64/libmq_installer_fixture.so' /tmp/expected-failure.log; then
+  printf 'Loader diagnostic exposed the loader search path\n' >&2; exit 1
+fi
 [[ $(sha256sum "/opt/mq-exporter/qm1/$binary") == "$old" ]]
 bash "$installer" "${args[@]}" --root '/opt/mq exporter' --instance qm3 --qmgr QM3 --port 9159
 printf 'Linux installer integration: PASS; service commands mocked, no live MQ\n'
