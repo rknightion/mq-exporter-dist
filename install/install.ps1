@@ -56,12 +56,16 @@ function Protect-Directory([string]$Path, [string]$Sid) {
     }
     Set-Acl -LiteralPath $Path -AclObject $acl
 }
-function Assert-SafePath([string]$Path) {
-    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path -match '["\r\n%]' -or $Path.Contains('..')) { throw 'Absolute local paths without quotes, percent signs or traversal required' }
+function Format-DiagnosticPath([string]$Path) { $Path -replace '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', '?' }
+function Assert-SafePath([string]$Path, [string]$Role) {
+    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path -match '["\r\n%]' -or $Path.Contains('..')) { throw ('Absolute local paths without quotes, percent signs or traversal required: ' + $Role) }
     $current = [IO.Path]::GetFullPath($Path)
     while ($current) {
         if (Test-Path -LiteralPath $current) {
-            if ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse points are not allowed in install paths' }
+            if ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                $detail = if ($Role -eq 'PasswordFile') { $Role } else { Format-DiagnosticPath $current }
+                throw ('Reparse points are not allowed in install paths: ' + $detail)
+            }
         }
         $current = [IO.Path]::GetDirectoryName($current)
     }
@@ -75,11 +79,11 @@ function Assert-TrustedParent([string]$Path) {
     foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
         $identity = $ace.IdentityReference.Value
         $writeMask = [Security.AccessControl.FileSystemRights]::Write -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership -bor 0x50000000 # GENERIC_WRITE | GENERIC_ALL
-        if ($ace.AccessControlType -eq 'Allow' -and ($ace.FileSystemRights -band $writeMask) -and $identity -notin @($admin,'S-1-5-18','S-1-5-32-544','S-1-3-0','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')) { throw 'Installation parent is writable by an untrusted identity' }
+        if ($ace.AccessControlType -eq 'Allow' -and ($ace.FileSystemRights -band $writeMask) -and $identity -notin @($admin,'S-1-5-18','S-1-5-32-544','S-1-3-0','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')) { throw ('Installation parent is writable by an untrusted identity: ' + (Format-DiagnosticPath $parent)) }
     }
 }
 function Assert-PrivateFile([string]$Path, [string]$Sid) {
-    Assert-SafePath $Path
+    Assert-SafePath $Path 'PasswordFile'
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'Password file missing' }
     $acl = Get-Acl -LiteralPath $Path
     foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
@@ -87,20 +91,34 @@ function Assert-PrivateFile([string]$Path, [string]$Sid) {
         if ($ace.AccessControlType -eq 'Allow' -and $identity -notin @($Sid,'S-1-5-18','S-1-5-32-544')) { throw 'Password file must be restricted to the service account, SYSTEM and Administrators' }
     }
 }
+function Get-IdentityChanges([string]$InstalledText, [Collections.IDictionary]$Requested) {
+    try {
+        $installed = ConvertFrom-Json -InputObject $InstalledText
+        foreach ($field in @('qmgr','port','account','mq','mode','channel','connName','ccdt','exporter','endpoint','insecure')) {
+            $previous = $installed.PSObject.Properties[$field]
+            if (($null -ne $previous) -ne $Requested.Contains($field) -or
+                ($null -ne $previous -and $Requested[$field] -cne $previous.Value)) { $field }
+        }
+    } catch { 'record format' }
+}
 if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) { throw '64-bit Windows and PowerShell required' }
 $os = Get-CimInstance Win32_OperatingSystem
-if ($os.BuildNumber -ne '17763' -or $os.ProductType -eq 1) { throw 'Initial Windows target is Windows Server 2019 (build 17763)' }
+if ($os.BuildNumber -ne '17763' -or $os.ProductType -eq 1) {
+    $build = if ($os.BuildNumber -match '\A[0-9]{1,10}\z') { $os.BuildNumber } else { 'unknown' }
+    throw ('Initial Windows target is Windows Server 2019 (build 17763); detected build: ' + $build)
+}
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run elevated' }
-Assert-SafePath $InstallRoot
+Assert-SafePath $InstallRoot 'InstallRoot'
 Assert-TrustedParent $InstallRoot
-Assert-SafePath $MQPath
+Assert-SafePath $MQPath 'MQPath'
 $sid = (New-Object Security.Principal.NTAccount($ServiceAccount)).Translate([Security.Principal.SecurityIdentifier]).Value
 if ($sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { throw 'Use a dedicated service account with MQ permissions' }
 if ($PasswordFile) { Assert-PrivateFile $PasswordFile $sid }
-if (-not (Test-Path -LiteralPath (Join-Path $MQPath 'bin64\mqm.dll'))) { throw 'Existing MQ 64-bit runtime missing' }
+$mqDll = Join-Path $MQPath 'bin64\mqm.dll'
+if (-not (Test-Path -LiteralPath $mqDll)) { throw ('Existing MQ 64-bit runtime missing: ' + (Format-DiagnosticPath $mqDll)) }
 $dest = Join-Path $InstallRoot $Instance
-Assert-SafePath $dest
+Assert-SafePath $dest 'instance directory'
 Assert-TrustedParent $dest
 $name = 'mq-exporter-' + $Instance
 $identityPath = Join-Path $dest 'identity.json'
@@ -120,15 +138,22 @@ $attempted = [Collections.Generic.List[string]]::new()
 try {
     # Read shared service and reservation state under the installer lock.
     $existing = Get-Service -Name $name -ErrorAction SilentlyContinue
-    if ($existing -and -not (Test-Path -LiteralPath $identityPath)) { throw 'Existing service is not managed by this installer' }
+    if ($existing -and -not (Test-Path -LiteralPath $identityPath)) { throw ('Existing service is not managed by this installer: ' + $name) }
     if (-not $existing -and (-not $ServiceCredential -or $ServiceCredential.UserName -ne $ServiceAccount)) { throw 'Supply ServiceCredential for the specified dedicated account; grant Log on as a service beforehand' }
     if (Test-Path -LiteralPath $identityPath) {
         $installedIdentity = [IO.File]::ReadAllText($identityPath)
-        if ($installedIdentity -ne $identityText -and -not ($Repoint -and $ReplaceConfig)) { throw 'Instance identity differs; use explicit Repoint and ReplaceConfig' }
+        if ($installedIdentity -ne $identityText -and -not ($Repoint -and $ReplaceConfig)) {
+            $changes = @(Get-IdentityChanges $installedIdentity $identity) -join ', '
+            if (-not $changes) { $changes = 'record format' }
+            throw ('Instance identity differs; use explicit Repoint and ReplaceConfig; differing fields: ' + $changes)
+        }
         if (($installedIdentity | ConvertFrom-Json).account -ne $ServiceAccount) { throw 'Changing an existing SCM service account requires a separate administrator action' }
     }
     foreach ($file in @(Get-ChildItem -LiteralPath $InstallRoot -Filter identity.json -Recurse -ErrorAction SilentlyContinue)) {
-        if ($Exporter -eq 'prometheus' -and $file.DirectoryName -ne $dest -and (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).port -eq $Port) { throw 'Port reserved by another instance' }
+        if ($Exporter -eq 'prometheus' -and $file.DirectoryName -ne $dest -and (Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json).port -eq $Port) {
+            $owner = if ($file.Directory.Name -match '\A[a-z][a-z0-9-]{0,39}\z') { $file.Directory.Name } else { 'unknown' }
+            throw ('Port reserved by another instance: ' + $owner)
+        }
     }
     if ($Archive -and -not $Checksums) { throw 'Archive requires Checksums' }
     # New-Item without Force refuses an existing path; cleanup needs ownership.
@@ -204,7 +229,7 @@ try {
         $null = New-Item -ItemType Directory -Path $rollback
         foreach ($file in $sources.Keys) {
             $target = Join-Path $dest $file
-            Assert-SafePath $target
+            Assert-SafePath $target 'installed payload'
             if (Test-Path -LiteralPath $target -PathType Leaf) { [IO.File]::Copy($target,(Join-Path $rollback $file)) }
             elseif (Test-Path -LiteralPath $target) { throw ('Expected a file: ' + $file) }
         }
