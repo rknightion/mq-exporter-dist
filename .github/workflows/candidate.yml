@@ -105,6 +105,13 @@ jobs:
       - name: Inspect public payload
         shell: bash
         run: just public-check
+      - name: Exercise Linux updater with simulated services
+        if: runner.os == 'Linux' && matrix.exporter == 'prometheus' && inputs.source_release == ''
+        shell: bash
+        run: |
+          archives=(dist/*linux-amd64.tar.gz)
+          test "${#archives[@]}" -eq 1
+          just test-linux-update "${archives[0]}" </dev/null
       - name: Package unsigned RPM candidate without rebuilding exporter
         if: runner.os == 'Linux' && !inputs.publish && needs.setup.outputs.track == 'native'
         shell: bash
