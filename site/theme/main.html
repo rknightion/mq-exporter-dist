@@ -26,7 +26,7 @@
     </div>
   </header>
   <div class="layout">
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="Documentation sidebar">
       <section class="search" aria-label="Search documentation" data-index="{{ 'search/search_index.json'|url }}" data-root="{{ '.'|url }}" hidden>
         <label for="search-input">Search documentation</label>
         <input id="search-input" type="search" placeholder="Queue patterns, offline…" autocomplete="off">
@@ -56,7 +56,7 @@
       <footer>Community-contributed. Not affiliated with IBM or Grafana Labs. Provided without warranty.<br>
         Collector source: <a href="https://github.com/ibm-messaging/mq-metric-samples">IBM MQ metric samples</a>.</footer>
     </main>
-    {% if page and page.toc %}<aside class="page-toc"><nav aria-label="On this page"><span class="nav-label">On this page</span>
+    {% if page and page.toc %}<aside class="page-toc" aria-label="Page outline"><nav aria-label="On this page"><span class="nav-label">On this page</span>
       {% for heading in page.toc %}{% for section in heading.children %}<a href="{{ section.url }}">{{ section.title|e }}</a>{% endfor %}{% endfor %}
     </nav></aside>{% endif %}
   </div>
