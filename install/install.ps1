@@ -2,7 +2,7 @@
 [CmdletBinding(DefaultParameterSetName='Install', SupportsShouldProcess=$true)]
 param(
     [Parameter(ParameterSetName='Install', Mandatory=$true)][ValidatePattern('\Av(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?(-rc\.[1-9][0-9]*)?\z', Options='None')][string]$Version,
-    [Parameter(Mandatory=$true)][ValidatePattern('^[a-z][a-z0-9-]{0,39}$')][string]$Instance,
+    [Parameter(Mandatory=$true)][ValidatePattern('\A[a-z][a-z0-9-]{0,39}\z', Options='None')][string]$Instance,
     [Parameter(ParameterSetName='Install', Mandatory=$true)][string]$QueueManager,
     [Parameter(ParameterSetName='Install', Mandatory=$true)][string]$ServiceAccount,
     [Parameter(ParameterSetName='Install')][string]$Archive,

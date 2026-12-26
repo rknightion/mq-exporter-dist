@@ -171,6 +171,64 @@ class Contracts(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stderr)
 
+    def test_systemd_execstart_lines_handles_spaced_and_multiline_dropins(self):
+        lines = (ROOT / "install/install.sh").read_text().splitlines()
+        start = next(
+            i for i, line in enumerate(lines) if line.startswith("systemd_execstart_lines()")
+        )
+        end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+        fn = "\n".join(lines[start : end + 1])
+
+        cases = [
+            (
+                "spaced reset and override",
+                "[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n",
+                ["", "/usr/bin/sleep 3600"],
+            ),
+            (
+                "tabs and trailing spaces",
+                "[Service]\n\tExecStart\t=\t/usr/bin/sleep 3600  \n",
+                ["/usr/bin/sleep 3600"],
+            ),
+            (
+                "multiline ExecStart with comment inside continuation",
+                "[Service]\nExecStart = \\\n# comment\n  /usr/bin/sleep 3600\n",
+                ["/usr/bin/sleep 3600"],
+            ),
+            (
+                "comments, blanks, and non-ExecStart keys ignored",
+                (
+                    "[Service]\n\n# ExecStart = /usr/bin/sleep 3600\n; ExecStart=/usr/bin/true\n"
+                    "ExecStartPre = /bin/true\nExecStartPost = /bin/true\n"
+                    "Description = continued \\\n  ExecStart = /usr/bin/sleep 3600\n"
+                ),
+                [],
+            ),
+            (
+                "CRLF without trailing newline",
+                "[Service]\r\nExecStart = /usr/bin/sleep 3600",
+                ["/usr/bin/sleep 3600"],
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, content, expected in cases:
+                with self.subTest(name=name):
+                    conf = Path(tmp) / "override.conf"
+                    conf.write_bytes(content.encode("utf-8"))
+                    out = subprocess.check_output(
+                        [
+                            "bash",
+                            "-c",
+                            fn
+                            + '\nout=$(systemd_execstart_lines "$1" && printf x); printf "%s" "${out%x}"',
+                            "bash",
+                            str(conf),
+                        ],
+                        text=True,
+                    )
+                    actual = out.splitlines() if out else []
+                    self.assertEqual(actual, expected)
+
     def test_build_scripts_compile(self):
         for path in (ROOT / "build").glob("*.py"):
             compile(path.read_text(), str(path), "exec")

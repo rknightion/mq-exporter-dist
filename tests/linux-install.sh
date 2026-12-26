@@ -113,6 +113,9 @@ mkdir -p /etc/systemd/system/mq-exporter-qm2.service.d
 printf '[Service]\nExecStart=/usr/bin/true\n' > /etc/systemd/system/mq-exporter-qm2.service.d/override.conf
 expect_failure bash "$installer" --uninstall --instance qm2
 [[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
+printf '[Service]\nExecStart =\nExecStart = /usr/bin/sleep 3600\n' > /etc/systemd/system/mq-exporter-qm2.service.d/override.conf
+expect_failure bash "$installer" --uninstall --instance qm2 --dry-run
+[[ -f /etc/systemd/system/mq-exporter-qm2.service && -f /opt/mq-exporter/qm2/identity ]]
 rm -rf /etc/systemd/system/mq-exporter-qm2.service.d
 
 # Dry-run previews removals and preserves everything on disk.

@@ -42,7 +42,9 @@ foreach ($uninstallArgs in @(
     if ($message -notlike 'Initial Windows target is Windows Server 2019*') { throw ('Uninstall preflight did not reach the safe OS guard: ' + $message) }
 }
 foreach ($badArgs in @(
+    @{Uninstall=$true},
     @{Uninstall=$true;Instance='QM1'},
+    @{Uninstall=$true;Instance="qm1`n"},
     @{Purge=$true;Instance='qm1'},
     @{Uninstall=$true;Instance='qm1';Version='v6.0.0'},
     @{Uninstall=$true;Instance='qm1';QueueManager='QM1'},

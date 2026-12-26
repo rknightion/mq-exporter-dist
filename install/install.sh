@@ -140,8 +140,43 @@ acquire_host_lock() {
   fi
   flock -n 8 || die 'another installer or updater is active'
 }
+systemd_execstart_lines() {
+  local file=$1 line trimmed logical='' in_cont=0 val
+  local exec_re='^ExecStart[[:space:]]*=(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    trimmed=${line#"${line%%[![:space:]]*}"}
+    if [[ -z $trimmed || $trimmed == \#* || $trimmed == \;* ]]; then
+      continue
+    fi
+    if ((in_cont)); then
+      logical+=" $trimmed"
+    else
+      logical=$trimmed
+    fi
+    if [[ $line == *\\ ]]; then
+      logical=${logical%\\}
+      in_cont=1
+      continue
+    fi
+    in_cont=0
+    if [[ $logical =~ $exec_re ]]; then
+      val=${BASH_REMATCH[1]}
+      val=${val#"${val%%[![:space:]]*}"}
+      val=${val%"${val##*[![:space:]]}"}
+      printf '%s\n' "$val"
+    fi
+    logical=''
+  done < "$file"
+  if ((in_cont)) && [[ $logical =~ $exec_re ]]; then
+    val=${BASH_REMATCH[1]}
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val%"${val##*[![:space:]]}"}
+    printf '%s\n' "$val"
+  fi
+}
 uninstall_instance() {
-  local dest unit unit_path perm dir conf line exec_count=0 exec_line=''
+  local dest unit unit_path perm dir conf unit_exec dropin_exec exec_count=0 exec_line=''
   local exec_pattern='^"([^"]+)/(mq_prometheus|mq_prometheus_custom|mq_otel)" -f "([^"]+)/config\.json"$'
   local -a id_fields=() remove_files=() preserve_files=() unexpected_files=()
   local host_lock=/run/lock/mq-exporter.lock has_unit=0 f base dropin_dir=''
@@ -191,14 +226,16 @@ uninstall_instance() {
     perm=$(stat -c %a "$unit_path"); (( (8#$perm & 0022) == 0 )) || die "unit file is group/world writable: $unit_path"
     [[ $(realpath -m "$unit_path") == "$unit_path" ]] || die "noncanonical unit path: $unit_path"
     [[ -e $dest/identity ]] || die "unit exists outside this installer: $unit_path"
-    while IFS= read -r line || [[ -n $line ]]; do
-      line=${line#"${line%%[![:space:]]*}"}
-      line=${line%"${line##*[![:space:]]}"}
-      if [[ $line == ExecStart=* ]]; then
-        exec_count=$((exec_count + 1))
-        exec_line=${line#ExecStart=}
+    unit_exec=$(systemd_execstart_lines "$unit_path" && printf x)
+    unit_exec=${unit_exec%x}
+    if [[ -n $unit_exec ]]; then
+      unit_exec=${unit_exec%$'\n'}
+      if [[ $unit_exec == *$'\n'* ]]; then
+        die "unit does not have exactly one ExecStart: $unit_path"
       fi
-    done < "$unit_path"
+      exec_line=$unit_exec
+      exec_count=1
+    fi
     ((exec_count == 1)) || die "unit does not have exactly one ExecStart: $unit_path"
     if [[ ! $exec_line =~ $exec_pattern ]] ||
        [[ ${BASH_REMATCH[1]} != "$dest" || ${BASH_REMATCH[3]} != "$dest" ]]; then
@@ -207,13 +244,18 @@ uninstall_instance() {
     shopt -s nullglob
     for dir in /etc/systemd/system /run/systemd/system /usr/lib/systemd/system; do
       for conf in "$dir/$unit.d"/*.conf; do
-        while IFS= read -r line || [[ -n $line ]]; do
-          line=${line#"${line%%[![:space:]]*}"}
-          if [[ $line == ExecStart=* ]]; then
-            shopt -u nullglob
-            die "unit has an ExecStart drop-in; not managed solely by this installer: $conf"
-          fi
-        done < "$conf"
+        if [[ -L $conf && $(realpath -m "$conf") == /dev/null ]]; then
+          continue
+        fi
+        if [[ ! -f $conf || ! -r $conf ]]; then
+          shopt -u nullglob
+          die "unit drop-in unreadable: $conf"
+        fi
+        dropin_exec=$(systemd_execstart_lines "$conf" && printf x)
+        if [[ $dropin_exec != x ]]; then
+          shopt -u nullglob
+          die "unit has an ExecStart drop-in; not managed solely by this installer: $conf"
+        fi
       done
     done
     shopt -u nullglob
