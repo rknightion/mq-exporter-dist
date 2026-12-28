@@ -4,6 +4,10 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $image = 'mcr.microsoft.com/windows/servercore@sha256:bea74690d808bba3e6b0d4ba4c599305aea1f66c875f133f1e75855841dcb1d5'
 Write-Output ('Host build: ' + [Environment]::OSVersion.Version.ToString())
+# Needs no container or download, so it reports first.
+$env:MQ_DIST_DISPOSABLE_TEST = '1'
+& powershell.exe -NoLogo -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'windows-uninstall.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'Windows uninstall test failed on the host' }
 Get-WindowsFeature Hyper-V,Containers | Select-Object Name,InstallState | Format-Table
 Get-CimInstance Win32_Processor | Select-Object VMMonitorModeExtensions,VirtualizationFirmwareEnabled,SecondLevelAddressTranslationExtensions | Format-Table
 # Hosted images can have Docker installed but its service stopped.
@@ -44,6 +48,8 @@ Expand-Archive -LiteralPath $sdk -DestinationPath (Join-Path $work 'mq')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows2019-smoke.ps1') -Destination $work
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows2019-install.ps1') -Destination $work
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-service-account.ps1') -Destination $work
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-uninstall.ps1') -Destination $work
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../install/install.ps1') -Destination $work
 # Retrieve previously built candidates, never rebuild different bytes for acceptance.
 if ($env:MQ_PROBE_INSTALL_CYCLE -eq '1') {
     foreach ($product in @('prometheus','otel')) {
@@ -78,6 +84,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Server 2019 prerequisite image build failed' }
 & docker image inspect $testImage --format '{{.Id}}'
 & docker run --rm --network none --isolation=hyperv --memory 4GB --mount ('type=bind,source=' + $work + ',target=C:\input,readonly') $testImage powershell.exe -NoLogo -NoProfile -NonInteractive -File C:\input\windows2019-smoke.ps1
 if ($LASTEXITCODE -ne 0) { throw 'Server 2019 exporter smoke tests failed' }
+# Repeat the uninstall test on the supported Windows build.
+& docker run --rm --network none --isolation=hyperv --memory 4GB --env MQ_DIST_DISPOSABLE_TEST=1 --mount ('type=bind,source=' + $work + ',target=C:\input,readonly') $testImage powershell.exe -NoLogo -NoProfile -NonInteractive -File C:\input\windows-uninstall.ps1 -Installer C:\input\install.ps1
+if ($LASTEXITCODE -ne 0) { throw 'Server 2019 uninstall test failed' }
 # A separate disposable guest runs real account, ACL and SCM installation checks.
 if ($env:MQ_PROBE_INSTALL_CYCLE -eq '1') {
     & docker run --rm --network none --isolation=hyperv --memory 4GB --env MQ_DIST_DISPOSABLE_TEST=1 --mount ('type=bind,source=' + $work + ',target=C:\input,readonly') $testImage powershell.exe -NoLogo -NoProfile -NonInteractive -File C:\input\windows2019-install.ps1

@@ -64,9 +64,11 @@ function Set-InstalledServicePath([string]$Name, [string]$Path) {
     if ($change.ReturnValue -ne 0) { throw ('SCM path update failed, code ' + $change.ReturnValue) }
 }
 function Protect-Directory([string]$Path, [string]$Sid) {
+    $entries = @(@('S-1-5-18','FullControl'), @('S-1-5-32-544','FullControl'))
+    if ($Sid) { $entries += ,@($Sid,'ReadAndExecute') }
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
-    foreach ($entry in @(@('S-1-5-18','FullControl'), @('S-1-5-32-544','FullControl'), @($Sid,'ReadAndExecute'))) {
+    foreach ($entry in $entries) {
         $id = New-Object Security.Principal.SecurityIdentifier($entry[0])
         $rule = New-Object Security.AccessControl.FileSystemAccessRule($id, $entry[1], 'ContainerInherit,ObjectInherit', 'None', 'Allow')
         $acl.AddAccessRule($rule)
@@ -220,15 +222,24 @@ if ($PSCmdlet.ParameterSetName -eq 'Uninstall') {
                 if ($LASTEXITCODE -ne 0) { throw ('Service deletion failed, exit ' + $LASTEXITCODE) }
             }
         }
+        # Remove logs before identity.json, so that a failed purge can be run again.
+        if ($logsExists -and $PSCmdlet.ShouldProcess($logsDir, 'Remove logs directory')) {
+            Assert-SafePath $logsDir 'logs directory'
+            Protect-Directory $logsDir
+            Assert-SafePath $logsDir 'logs directory'
+            foreach ($child in @(Get-ChildItem -LiteralPath $logsDir -Recurse -Force)) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw ('Reparse points are not allowed in logs directory: ' + (Format-DiagnosticPath $child.FullName))
+                }
+            }
+            Remove-Item -LiteralPath $logsDir -Recurse -Force -Confirm:$false
+        }
         foreach ($target in $filesToRemove) {
             if ($PSCmdlet.ShouldProcess($target, 'Remove file')) {
                 Remove-Item -LiteralPath $target -Force -Confirm:$false
             }
         }
         if ($Purge) {
-            if ($logsExists -and $PSCmdlet.ShouldProcess($logsDir, 'Remove logs directory')) {
-                Remove-Item -LiteralPath $logsDir -Recurse -Force -Confirm:$false
-            }
             if (-not $WhatIfPreference) {
                 if ((Test-Path -LiteralPath $dest) -and @(Get-ChildItem -LiteralPath $dest -Force).Count -eq 0) {
                     if ($PSCmdlet.ShouldProcess($dest, 'Remove empty instance directory')) {
