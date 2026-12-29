@@ -53,7 +53,7 @@ def _synthetic_root(tmp):
 
 
 def _windows_inputs(root, output):
-    for name in ("mq_prometheus", "mq-dist", "mq-config-check", "mq-service"):
+    for name in ("mq_prometheus", "mq_otel", "mq-dist", "mq-config-check", "mq-service"):
         (output / (name + ".exe")).write_bytes(b"synthetic binary")
     (root / "cc").mkdir()
     (root / "cc/COPYING.txt").write_text("synthetic toolchain license")
@@ -152,6 +152,34 @@ class Packages(unittest.TestCase):
                 names = payload.namelist()
                 self.assertNotIn("update.sh", names)
                 self.assertNotIn("known-releases.json", names)
+
+    def test_windows_archive_installer_help(self):
+        shell = "powershell.exe" if sys.platform == "win32" else "pwsh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root, source, output = _synthetic_root(tmp)
+            _windows_inputs(root, output)
+            for exporter in ("prometheus", "otel"):
+                with self.subTest(exporter=exporter), patch.object(build, "ROOT", root):
+                    archive = build.package(
+                        source, output, "v0.1.0-rc.9", "windows-amd64", "a" * 40, {}, exporter
+                    )
+                    with zipfile.ZipFile(archive) as payload:
+                        installer = payload.extract("install.ps1", root / exporter)
+                    result = subprocess.run(
+                        [
+                            shell,
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-File",
+                            str(ROOT / "tests/windows-installer-help.ps1"),
+                            installer,
+                            exporter,
+                        ],
+                        capture_output=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
     def test_revision_and_build_write_identical_archives_for_identical_payloads(self):
         source_version, version = "v0.1.0-rc.8", "v0.1.0-rc.9"
