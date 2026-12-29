@@ -1,3 +1,147 @@
+<#
+.SYNOPSIS
+    Install, update or remove an IBM MQ exporter Windows service.
+
+.DESCRIPTION
+    Run from an elevated 64-bit Windows PowerShell 5.1 session on Windows Server
+    2019. Installation requires an existing 64-bit IBM MQ runtime and verifies
+    the ZIP checksum before extraction. Uninstallation does not remove IBM MQ
+    or the service account. Use -WhatIf to preview an uninstall, not an install.
+
+.PARAMETER Version
+    Exact Windows release version, such as v6.0.0. For an offline install, use
+    the version of the supplied archive.
+
+.PARAMETER Instance
+    Label for the service and its installation directory. Use up to 40 lowercase
+    letters, digits or hyphens, starting with a letter. Use the same label when
+    updating or removing that instance.
+
+.PARAMETER QueueManager
+    Name of the IBM MQ queue manager to monitor.
+
+.PARAMETER ServiceAccount
+    Dedicated Windows account for the service. Grant it IBM MQ permissions
+    and the Log on as a service right before installing.
+
+.PARAMETER Archive
+    Path to a local Windows ZIP for offline installation. Supply -Checksums
+    with it. Omit both arguments to download the matching release files.
+
+.PARAMETER Checksums
+    Path to the trusted SHA256SUMS file for the supplied -Archive.
+
+.PARAMETER MQPath
+    Root of the existing 64-bit IBM MQ installation. The default is
+    C:\Program Files\IBM\MQ. Required runtime libraries are used in both modes.
+
+.PARAMETER InstallRoot
+    Parent directory for exporter instances. The default is
+    C:\Program Files\mq-exporter. Use the same root when updating or removing
+    an instance.
+
+.PARAMETER Port
+    Local Prometheus scrape port. The default is 9157. Use a distinct port for
+    each Prometheus instance. OTel does not open a scrape listener.
+
+.PARAMETER Exporter
+    Exporter to install: prometheus or otel. A released ZIP defaults to its
+    own exporter; the repository script defaults to prometheus.
+
+.PARAMETER OTLPEndpoint
+    OTLP receiver endpoint. Required for the otel exporter and not used with
+    prometheus. Use an HTTPS URL for OTLP/HTTP or host:port for OTLP/gRPC.
+    Do not include credentials in the endpoint.
+
+.PARAMETER OTLPInsecure
+    Disable transport TLS for OTel. Use only with an intentionally plaintext
+    receiver, such as a local collector. Do not use with an HTTPS URL.
+
+.PARAMETER Queues
+    Comma-separated queue name patterns. Prefix a pattern with ! to exclude it.
+    The default is APP.*,!SYSTEM.*,!AMQ.*.
+
+.PARAMETER Channels
+    Comma-separated channel name patterns. Prefix a pattern with ! to exclude it.
+    The default is *.
+
+.PARAMETER Mode
+    MQ connection mode: bindings for a local queue manager (the default), or
+    client for a network connection.
+
+.PARAMETER Channel
+    MQ server-connection channel for client mode. Supply -ConnectionName as
+    well, and do not combine either argument with -CCDT.
+
+.PARAMETER ConnectionName
+    MQ network address in host(port) form. Use with -Channel in client mode.
+
+.PARAMETER CCDT
+    Client Channel Definition Table URL for client mode. Use instead of
+    -Channel and -ConnectionName.
+
+.PARAMETER MQUser
+    MQ user name for connection authentication. Supply -PasswordFile as well.
+    This is separate from the Windows service account.
+
+.PARAMETER PasswordFile
+    Absolute path to a file containing the MQ password. Use with -MQUser.
+    Restrict file access to the service account, SYSTEM and Administrators.
+
+.PARAMETER ReplaceConfig
+    Replace the instance configuration during an update. By default the
+    installer keeps the existing configuration.
+
+.PARAMETER Repoint
+    Allow a change to the installed instance identity, such as its queue manager.
+    Use with -ReplaceConfig. Changing the Windows service account still requires
+    a separate administrator action.
+
+.PARAMETER NoStart
+    Leave the service stopped at the end of installation or update. This does
+    not change its Windows startup type.
+
+.PARAMETER ServiceCredential
+    Credential for -ServiceAccount, required when creating a service. Use
+    Get-Credential to prompt for it. Updates retain existing service credentials.
+
+.PARAMETER Uninstall
+    Remove the managed service, binaries and identity record for -Instance.
+    Configuration, backups and logs are kept unless you also use -Purge.
+
+.PARAMETER Purge
+    With -Uninstall, also remove the configuration, backups and logs, and
+    remove the instance directory if it is empty.
+
+.EXAMPLE
+    $credential = Get-Credential 'EXAMPLE\mqmon'
+    .\install.ps1 -Version v6.0.0 -Exporter prometheus -Instance qm1 -QueueManager QM1 `
+        -ServiceAccount 'EXAMPLE\mqmon' -ServiceCredential $credential
+
+    Install the Prometheus exporter for a local queue manager using bindings mode.
+
+.EXAMPLE
+    $credential = Get-Credential 'EXAMPLE\mqmon'
+    .\install.ps1 -Version v6.0.0 -Exporter prometheus -Instance qm2 -QueueManager QM2 `
+        -ServiceAccount 'EXAMPLE\mqmon' -ServiceCredential $credential -Port 9158 `
+        -Mode client -Channel APP.SVRCONN -ConnectionName 'mq.example.com(1414)'
+
+    Install a second Prometheus service that connects to a remote queue manager.
+
+.EXAMPLE
+    $credential = Get-Credential 'EXAMPLE\mqmon'
+    .\install.ps1 -Version v6.0.0 -Exporter otel -Instance qm1-otel -QueueManager QM1 `
+        -ServiceAccount 'EXAMPLE\mqmon' -ServiceCredential $credential `
+        -OTLPEndpoint 'https://otel.example.com:4318'
+
+    Install the OTel exporter and send metrics to an OTLP/HTTP receiver.
+
+.EXAMPLE
+    .\install.ps1 -Uninstall -Instance qm1 -WhatIf
+
+    Preview removal of the service and its managed binaries without making changes.
+#>
+
 #requires -Version 5.1
 [CmdletBinding(DefaultParameterSetName='Install', SupportsShouldProcess=$true)]
 param(

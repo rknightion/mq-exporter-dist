@@ -80,6 +80,11 @@ test:
     uv run --locked python -m unittest discover -s tests -p 'test_*.py'
     pwsh -NoProfile -NonInteractive -File tests/installer-preflight.ps1
 
+# Check Get-Help and exporter defaults in both Windows ZIPs without running the installer.
+[group('check')]
+test-windows-installer-help:
+    uv run --locked python -m unittest discover -s tests -p test_packages.py -k test_windows_archive_installer_help
+
 # Run the pre-commit gate.
 [group('check')]
 check: fmt-check lint typecheck test docs-build

@@ -35,6 +35,22 @@ jobs:
           cache: false
       - run: just check
       - run: just public-check
+  windows-installer:
+    name: Windows installer help
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: '1.60.0'
+      - uses: rknightion/.github/.github/actions/setup-uv@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+      - name: Check Get-Help in both Windows ZIPs
+        shell: bash
+        run: just test-windows-installer-help </dev/null
+
   # Pull requests only: the push to main re-lints the same workflow files the pull request linted.
   # ci-success requires it on a pull request and skipped otherwise.
   actionlint:
@@ -73,7 +89,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: always()
-    needs: [checks, actionlint, zizmor, privacy-sweep]
+    needs: [checks, windows-installer, actionlint, zizmor, privacy-sweep]
     # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
     permissions:
       contents: read
@@ -83,12 +99,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           CHECKS: ${{ needs.checks.result }}
+          WINDOWS_INSTALLER: ${{ needs.windows-installer.result }}
           ACTIONLINT: ${{ needs.actionlint.result }}
           ZIZMOR: ${{ needs.zizmor.result }}
           PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
         run: |
-          if [[ "$CHECKS" != "success" || "$ZIZMOR" != "success" ]]; then
-            echo "checks: ${CHECKS}, zizmor: ${ZIZMOR}; both must pass on every event"
+          if [[ "$CHECKS" != "success" || "$WINDOWS_INSTALLER" != "success" || "$ZIZMOR" != "success" ]]; then
+            echo "checks: ${CHECKS}, windows-installer: ${WINDOWS_INSTALLER}, zizmor: ${ZIZMOR}; all must pass on every event"
             exit 1
           fi
           if [[ "$EVENT" == "pull_request" ]]; then
