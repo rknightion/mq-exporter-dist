@@ -51,16 +51,10 @@ jobs:
         shell: bash
         run: just test-windows-installer-help </dev/null
 
-  # Pull requests only: the push to main re-lints the same workflow files the pull request linted.
-  # ci-success requires it on a pull request and skipped otherwise.
-  actionlint:
-    if: github.event_name == 'pull_request'
-    uses: rknightion/.github/.github/workflows/actionlint.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-    permissions:
-      contents: read
-
-  # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
+  # Pull requests run enforcing Zizmor with annotations inside pr-metadata.yml; keep this
+  # push caller on main so Code Scanning continues receiving Zizmor SARIF uploads.
   zizmor:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       security-events: write
@@ -69,27 +63,15 @@ jobs:
     with:
       enforce: true
 
-  # The lines a pull request adds carry no identifier, email address, public address or credential
-  # shape. The reusable fails on any event but pull_request, so it runs on pull requests only.
-  # Check run: `privacy-sweep / Privacy sweep`.
-  privacy-sweep:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@1a6fe37f1b24cacad3349a65e7731cae6e196542 # v1.72.0
-
-  # Single required status check. Branch protection on `main` requires ONLY this job, so the gate's
-  # jobs can be added or renamed without re-touching protection.
-  # NOTE: `coverage` is intentionally absent from `needs` — see its comment above.
-
   # Single aggregate check for the ruleset to require. The jobs that run on every event must
-  # succeed; the pull-request-only jobs must succeed on a pull request and are skipped otherwise.
+  # succeed; the push-only zizmor job must succeed on push and be skipped otherwise.
+  # NOTE: `coverage` is intentionally absent from `needs` — see its comment above.
   ci-success:
     name: ci-success
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     if: always()
-    needs: [checks, windows-installer, actionlint, zizmor, privacy-sweep]
+    needs: [checks, windows-installer, zizmor]
     # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
     permissions:
       contents: read
@@ -100,21 +82,19 @@ jobs:
           EVENT: ${{ github.event_name }}
           CHECKS: ${{ needs.checks.result }}
           WINDOWS_INSTALLER: ${{ needs.windows-installer.result }}
-          ACTIONLINT: ${{ needs.actionlint.result }}
           ZIZMOR: ${{ needs.zizmor.result }}
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
         run: |
-          if [[ "$CHECKS" != "success" || "$WINDOWS_INSTALLER" != "success" || "$ZIZMOR" != "success" ]]; then
-            echo "checks: ${CHECKS}, windows-installer: ${WINDOWS_INSTALLER}, zizmor: ${ZIZMOR}; all must pass on every event"
+          if [[ "$CHECKS" != "success" || "$WINDOWS_INSTALLER" != "success" ]]; then
+            echo "checks: ${CHECKS}, windows-installer: ${WINDOWS_INSTALLER}; both must pass on every event"
             exit 1
           fi
-          if [[ "$EVENT" == "pull_request" ]]; then
-            if [[ "$ACTIONLINT" != "success" || "$PRIVACY_SWEEP" != "success" ]]; then
-              echo "actionlint: ${ACTIONLINT}, privacy-sweep: ${PRIVACY_SWEEP}; both must pass on a pull request"
+          if [[ "$EVENT" == "push" ]]; then
+            if [[ "$ZIZMOR" != "success" ]]; then
+              echo "zizmor: ${ZIZMOR}; must pass on push"
               exit 1
             fi
-          elif [[ "$ACTIONLINT" != "skipped" || "$PRIVACY_SWEEP" != "skipped" ]]; then
-            echo "actionlint: ${ACTIONLINT}, privacy-sweep: ${PRIVACY_SWEEP}; must be skipped off a pull request"
+          elif [[ "$ZIZMOR" != "skipped" ]]; then
+            echo "zizmor: ${ZIZMOR}; must be skipped off push"
             exit 1
           fi
       # The Backlog.md board is retired: issues are the queue. A pull request may delete files under

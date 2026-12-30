@@ -1,7 +1,7 @@
 # Loop: mq-exporter-dist
 tier: guarded
 gate: just check
-ci-required: actionlint / Run actionlint, ci-success, dependency-review / Dependency review, zizmor / Run zizmor
+ci-required: ci-success, pr-metadata-success
 grafana-stack: none
 tracker: github
 landing: pr
